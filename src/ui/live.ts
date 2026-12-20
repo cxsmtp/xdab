@@ -1,0 +1,286 @@
+import { Session, topCue, type FeedbackRecord, type PlayerKey } from '../analysis/session';
+import { courtHomography } from '../geometry';
+import { describeStroke } from '../labels';
+import { PoseEngine } from '../pose/engine';
+import { SKELETON } from '../pose/landmarks';
+import { Tracker } from '../pose/tracker';
+import { Scoreboard } from '../scoring';
+import { saveSession, type SavedSession } from '../storage';
+import type { Feedback, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '../types';
+import { createStage, type App } from './app';
+import { projectLines } from './court';
+import { h } from './dom';
+
+const COLOR: Record<Team, string> = { us: '#3ddc84', them: '#ffb454' };
+
+let cached: { key: string; engine: Promise<PoseEngine> } | null = null;
+
+/** Start loading the pose model (reused if the settings haven't changed). */
+export function warmEngine(setup: SessionSetup): Promise<PoseEngine> {
+  // One spare detection keeps a bystander from stealing a player's place.
+  const numPoses = setup.format === 'singles' ? 3 : 5;
+  const key = `${setup.model}:${numPoses}`;
+  if (cached?.key !== key) {
+    cached?.engine.then((e) => e.close(), () => {});
+    const engine = PoseEngine.create(setup.model, numPoses);
+    cached = { key, engine };
+    engine.catch(() => { if (cached?.engine === engine) cached = null; });
+  }
+  return cached.engine;
+}
+
+function speak(msg: string) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(msg));
+}
+
+export async function liveScreen(app: App) {
+  const { video, setup } = app;
+  const H = courtHomography(app.corners)!;
+  const engine = await warmEngine(setup);
+  const session = new Session(setup);
+  const tracker = new Tracker(H.toCourt, setup.format);
+  const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
+  const lines = projectLines(H.toImage);
+
+  const stage = createStage(video);
+  const canvas = h('canvas', { class: 'overlay' });
+  stage.frame.append(canvas);
+  const ctx = canvas.getContext('2d')!;
+
+  const flashes = new Map<SlotId, { text: string; until: number }>();
+  let stopped = false;
+  let frames = 0, fps = 0, fpsMark = performance.now();
+  let lastSeenUs = performance.now();
+  let awaitingWinner = false;
+
+  // ---- HUD -----------------------------------------------------------------
+  const scoreEl = h('div', { class: 'score' });
+  const fpsEl = h('span', { class: 'fps' });
+  const notice = h('div', { class: 'notice', role: 'status' });
+  const feedTitle = h('div', { class: 'feed-title' }, 'Waiting for the first stroke…');
+  const feedChips = h('div', { class: 'chips' });
+  const feedOpp = h('div', { class: 'feed-opp' });
+  const feed = h('div', { class: 'feed', 'aria-live': 'polite' }, feedTitle, feedChips, feedOpp);
+
+  const teamLabel = (team: Team) => {
+    const n = setup.format === 'singles' ? 1 : 2;
+    const keys = Array.from({ length: n }, (_, i) => `${team}${i + 1}` as PlayerKey);
+    return keys.map((k) => session.nameOf(k)).join(' / ');
+  };
+
+  const renderScore = () => {
+    if (board) {
+      const s = board.state;
+      const dot = (t: Team) => (s.server === t && !s.matchWinner ? h('span', { class: 'serve-dot', title: 'Serving' }) : null);
+      scoreEl.replaceChildren(
+        h('span', { class: 'team us' }, dot('us'), teamLabel('us')),
+        h('span', { class: 'pts' }, `${s.points.us} : ${s.points.them}`),
+        h('span', { class: 'team them' }, teamLabel('them'), dot('them')),
+        h('span', { class: 'games' }, `Games ${s.games.us}-${s.games.them} · serve from ${board.serviceCourt}`),
+      );
+    } else {
+      const mine = session.strokes.filter((x) => x.team === 'us').length;
+      scoreEl.replaceChildren(
+        h('span', { class: 'pts small' }, `Rally ${session.rallies.length + (session.rallyLive ? 1 : 0)}`),
+        h('span', { class: 'games' }, `${mine} strokes analysed`),
+      );
+    }
+  };
+
+  const chip = (f: Feedback) => h('span', { class: `chip ${f.ok ? 'ok' : 'bad'}` }, f.ok ? '✓ ' : '✗ ', f.msg);
+
+  session.onStroke = (s: StrokeEvent) => {
+    const label = describeStroke(s);
+    flashes.set(s.slot, { text: label, until: performance.now() + 1400 });
+    if (s.team === 'us') {
+      const who = setup.format === 'doubles' ? `${session.nameOf(session.keyOf(s.slot))}: ` : '';
+      feedTitle.textContent = `${who}${label} · ${s.zone} court`;
+      feedChips.replaceChildren(...s.feedback.map(chip));
+    } else {
+      feedOpp.textContent = `Opponent: ${label.toLowerCase()}`;
+    }
+    setAwaiting(false);
+    renderScore();
+  };
+  session.onMovement = (f: FeedbackRecord) => {
+    if (!f.ok) feedChips.append(chip(f));
+  };
+  session.onRallyEnd = (r, cues) => {
+    const cue = topCue(cues);
+    feedOpp.textContent = `Rally ${r.index} over: ${r.shots} shot${r.shots === 1 ? '' : 's'}`;
+    if (cue) {
+      feedChips.replaceChildren(chip(cue));
+      feedTitle.textContent = 'Focus for the next rally';
+      if (setup.voice) speak(cue.msg);
+    }
+    if (board && !r.winner) setAwaiting(true);
+    renderScore();
+  };
+
+  const usBtn = h('button', { type: 'button', class: 'point us', onclick: () => award('us') }, '+ Us');
+  const themBtn = h('button', { type: 'button', class: 'point them', onclick: () => award('them') }, '+ Them');
+  const undoBtn = h('button', { type: 'button', onclick: () => { if (board?.undo()) renderScore(); } }, 'Undo');
+
+  function setAwaiting(on: boolean) {
+    awaitingWinner = on;
+    usBtn.classList.toggle('pulse', on);
+    themBtn.classList.toggle('pulse', on);
+    if (on) notice.textContent = 'Rally over: who won the point?';
+    else if (notice.textContent?.startsWith('Rally over')) notice.textContent = '';
+  }
+
+  function award(team: Team) {
+    if (!board) return;
+    session.finishRally(team);
+    const res = board.rallyWon(team);
+    setAwaiting(false);
+    if (res.matchWon) {
+      renderScore();
+      finish();
+      return;
+    }
+    if (res.gameWon) {
+      session.swapEnds();
+      notice.textContent = `Game to ${teamLabel(res.gameWon)}. Ends changed: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`;
+    }
+    renderScore();
+  }
+
+  const pauseBtn = app.source === 'file'
+    ? h('button', { type: 'button', onclick: () => { if (video.paused) void video.play(); else video.pause(); pauseBtn!.textContent = video.paused ? 'Resume' : 'Pause'; } }, 'Pause')
+    : null;
+
+  // ---- frame loop ----------------------------------------------------------
+  const draw = (tracked: TrackedPose[]) => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(stage.frame.clientWidth * dpr), hgt = Math.round(stage.frame.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
+    ctx.clearRect(0, 0, w, hgt);
+    ctx.lineWidth = 1 * dpr;
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    for (const [a, b] of lines) { ctx.moveTo(a.x * w, a.y * hgt); ctx.lineTo(b.x * w, b.y * hgt); }
+    ctx.stroke();
+
+    const now = performance.now();
+    ctx.font = `600 ${13 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    for (const p of tracked) {
+      const team = session.teamOf(p.slot);
+      ctx.strokeStyle = COLOR[team];
+      ctx.lineWidth = (team === 'us' ? 3 : 2) * dpr;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const [a, b] of SKELETON) {
+        ctx.moveTo(p.image[a].x * w, p.image[a].y * hgt);
+        ctx.lineTo(p.image[b].x * w, p.image[b].y * hgt);
+      }
+      ctx.stroke();
+      const flash = flashes.get(p.slot);
+      const text = flash && flash.until > now ? flash.text : setup.format === 'doubles' ? session.nameOf(session.keyOf(p.slot)) : '';
+      if (text) {
+        const x = p.image[0].x * w, y = p.image[0].y * hgt - 16 * dpr;
+        const tw = ctx.measureText(text).width + 12 * dpr;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(x - tw / 2, y - 15 * dpr, tw, 20 * dpr);
+        ctx.fillStyle = COLOR[team];
+        ctx.fillText(text, x, y);
+      }
+    }
+  };
+
+  const useVfc = typeof video.requestVideoFrameCallback === 'function';
+  const schedule = () => {
+    if (stopped) return;
+    if (useVfc) video.requestVideoFrameCallback((_now, meta) => tick(meta.mediaTime));
+    else requestAnimationFrame(() => tick(video.currentTime));
+  };
+  let lastMedia = -1;
+  const tick = (mediaTime: number) => {
+    if (stopped) return;
+    schedule();
+    if (video.readyState < 2 || video.paused || video.ended) return;
+    if (!useVfc && mediaTime === lastMedia) return;
+    lastMedia = mediaTime;
+    const now = performance.now();
+    const t = app.source === 'file' ? mediaTime : now / 1000;
+    let tracked: TrackedPose[] = [];
+    try {
+      tracked = tracker.update(engine.detect(video), t);
+    } catch (e) {
+      notice.textContent = `Tracking error: ${(e as Error).message}`;
+      return;
+    }
+    session.onFrame(t, tracked);
+    draw(tracked);
+
+    if (tracked.some((p) => session.teamOf(p.slot) === 'us')) {
+      if (notice.textContent?.startsWith("Can't see")) notice.textContent = '';
+      lastSeenUs = now;
+    } else if (now - lastSeenUs > 3000 && !awaitingWinner && !notice.textContent) {
+      notice.textContent = "Can't see your player on your half. Check the camera view and court corners.";
+    }
+    frames++;
+    if (now - fpsMark > 1000) {
+      fps = Math.round((frames * 1000) / (now - fpsMark));
+      frames = 0; fpsMark = now;
+      fpsEl.textContent = `${fps} fps`;
+      fpsEl.classList.toggle('slow', fps < 15);
+    }
+  };
+
+  // ---- lifecycle -----------------------------------------------------------
+  let wakeLock: WakeLockSentinel | null = null;
+  const keepAwake = async () => {
+    try { wakeLock = (await navigator.wakeLock?.request('screen')) ?? null; } catch { /* not supported or denied */ }
+  };
+  const onVisible = () => { if (document.visibilityState === 'visible') void keepAwake(); };
+  document.addEventListener('visibilitychange', onVisible);
+  void keepAwake();
+
+  function finish() {
+    if (stopped) return;
+    stopped = true;
+    session.finishRally();
+    document.removeEventListener('visibilitychange', onVisible);
+    video.removeEventListener('ended', finish);
+    void wakeLock?.release();
+    stage.dispose();
+    const saved: SavedSession = {
+      id: Date.now(),
+      date: new Date().toISOString(),
+      setup: structuredClone(setup),
+      summary: session.summary(),
+      score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
+    };
+    saveSession(saved);
+    app.releaseMedia();
+    app.go('summary', saved);
+  }
+  video.addEventListener('ended', finish);
+
+  app.root.replaceChildren(
+    h('div', { class: 'screen live' },
+      stage.el,
+      h('div', { class: 'hud top' }, scoreEl, fpsEl),
+      notice,
+      h('div', { class: 'hud bottom' },
+        board && usBtn,
+        feed,
+        board && themBtn,
+      ),
+      h('div', { class: 'hud tools' },
+        board && undoBtn,
+        h('button', { type: 'button', onclick: () => { session.swapEnds(); notice.textContent = `Ends swapped: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`; } }, 'Swap ends'),
+        pauseBtn,
+        h('button', { type: 'button', class: 'danger', onclick: finish }, 'End'),
+      ),
+    ),
+  );
+  stage.fit();
+  renderScore();
+  if (app.source === 'file') { video.currentTime = 0; await video.play().catch(() => {}); }
+  schedule();
+}

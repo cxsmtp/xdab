@@ -1,0 +1,94 @@
+export interface LM {
+  x: number;
+  y: number;
+  z: number;
+  visibility?: number;
+}
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+/** One person as returned by the pose model for a single frame. */
+export interface RawPose {
+  /** Normalised image coordinates (0..1 in both axes). */
+  image: LM[];
+  /** Metric 3D coordinates, origin at the hip centre, y pointing down. */
+  world: LM[];
+}
+
+/** Physical court half as seen by the camera: near = closest to the phone. */
+export type Side = 'near' | 'far';
+export type SlotId = 'near1' | 'near2' | 'far1' | 'far2';
+export type Format = 'singles' | 'doubles';
+export type Mode = 'practice' | 'match';
+export type Team = 'us' | 'them';
+export type Handedness = 'R' | 'L' | 'auto';
+
+export interface TrackedPose extends RawPose {
+  slot: SlotId;
+  /** Feet position on the court in metres (see geometry.ts for the axes). */
+  court: Pt;
+}
+
+export type StrokeType =
+  | 'serve-low'
+  | 'serve-high'
+  | 'clear'
+  | 'smash'
+  | 'drop'
+  | 'drive'
+  | 'block'
+  | 'net-kill'
+  | 'net-shot'
+  | 'lift';
+
+export type StrokeCategory = 'overhead' | 'side' | 'under';
+export type Zone = 'front' | 'mid' | 'rear';
+
+export interface Feedback {
+  rule: string;
+  /** Short name of what was checked, e.g. "Arm extension". */
+  label: string;
+  ok: boolean;
+  /** Coaching cue, phrased for the result (praise if ok, correction if not). */
+  msg: string;
+}
+
+export interface StrokeEvent {
+  id: number;
+  slot: SlotId;
+  team: Team;
+  t: number;
+  type: StrokeType;
+  category: StrokeCategory;
+  side: 'forehand' | 'backhand';
+  hand: 'R' | 'L';
+  /** Peak racket-hand speed relative to the body, m/s (approximate). */
+  peakSpeed: number;
+  zone: Zone;
+  court: Pt;
+  jump: boolean;
+  feedback: Feedback[];
+}
+
+export interface RallySummary {
+  index: number;
+  start: number;
+  end: number;
+  shots: number;
+  usShots: number;
+  themShots: number;
+  winner?: Team;
+}
+
+export interface SessionSetup {
+  mode: Mode;
+  format: Format;
+  usNames: string[];
+  themNames: string[];
+  usHands: Handedness[];
+  voice: boolean;
+  model: 'lite' | 'full';
+}

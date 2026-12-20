@@ -1,0 +1,56 @@
+# XDab: badminton stroke and movement coach
+
+A phone web app that watches a badminton court through the camera, recognises
+each player's strokes and movement, and gives technique feedback. It runs
+entirely on the phone: no video leaves the device and no cloud AI is involved.
+
+## How it works
+
+1. **Pose tracking.** An on-device pose model (MediaPipe Pose Landmarker) turns
+   each video frame into body joints for every person in view. This is the only
+   learned component.
+2. **Court mapping.** You drag four dots onto the court corners once. From then
+   on every player's feet are mapped to real court metres, which tells the app
+   who is on which side, which zone they are in, and how far they move.
+3. **Stroke detection** (`src/analysis/playerAnalyzer.ts`). A stroke is a burst
+   of racket-hand speed. Its type (serve, clear, smash, drop, drive, block, net
+   shot, net kill, lift; forehand or backhand) follows from fixed rules: hand
+   height at contact, swing speed, court zone and follow-through.
+4. **Coaching rules** (`src/analysis/rules.ts`). Each stroke is checked against
+   a rule book of joint-angle and timing checks: arm extension, elbow
+   preparation, non-racket arm, body rotation, lunge depth, upright back, low
+   stance, serve height. Movement checks tie your player to the opponent's hit:
+   ready position, split step, reaction time, recovery to base.
+5. **Rallies and scoring.** Strokes are grouped into rallies automatically. In
+   match mode the app prompts for who won each rally and keeps the score with
+   full rules (21 points, two clear, cap at 30, best of three, service court and
+   doubles server rotation, change of ends).
+
+The side nearest the camera is the side being coached; the far side is the
+opposition, tracked so the app knows when they hit. Singles and doubles are
+both supported.
+
+All thresholds are in `src/config.ts`. They are first estimates and need tuning
+against real footage.
+
+## Running it
+
+```
+npm install     # also copies the pose runtime and downloads the models
+npm run dev     # then open the printed URL
+npm test        # rule-engine tests on synthetic swings
+npm run build   # static site in dist/, host it anywhere over HTTPS
+```
+
+Phone cameras only work over HTTPS (or on localhost), so to use it at a court,
+deploy `dist/` to any static host and open it on the phone. "Analyse a video"
+runs the same analysis on a recorded clip.
+
+## Known limits
+
+- The shuttle is not tracked, so the app cannot tell where a shot landed or who
+  won the rally; the point winner is a one-tap input.
+- Stroke types are inferred from the body alone. Smash vs clear vs drop is the
+  least certain distinction.
+- Far-side players are small in the picture and tracked less reliably.
+- In doubles, two partners crossing close together can swap identities.
