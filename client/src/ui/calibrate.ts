@@ -1,4 +1,4 @@
-import { courtHomography } from '../geometry';
+import { courtHomography } from '@xdab/shared';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
 import { projectLines } from './court';

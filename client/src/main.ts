@@ -1,6 +1,7 @@
 import './style.css';
-import { loadCorners, loadSetup, type SavedSession } from './storage';
-import type { SessionSetup } from './types';
+import type { SavedSession, SessionSetup } from '@xdab/shared';
+import { syncSessions } from './api';
+import { loadCorners, loadSetup } from './storage';
 import { DEFAULT_CORNERS, type App, type Screen } from './ui/app';
 import { calibrateScreen } from './ui/calibrate';
 import { liveScreen } from './ui/live';
@@ -46,3 +47,6 @@ const app: App = {
 };
 
 app.go('setup');
+// Upload anything recorded while offline.
+void syncSessions();
+window.addEventListener('online', () => void syncSessions());

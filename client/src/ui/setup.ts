@@ -1,5 +1,7 @@
+import { toListItem, type SessionListItem } from '@xdab/shared';
+import { getRemote, listRemote } from '../api';
 import { loadSessions, saveSetup } from '../storage';
-import type { Handedness } from '../types';
+import type { Handedness } from '@xdab/shared';
 import type { App } from './app';
 import { fmtTime, h, segmented } from './dom';
 
@@ -76,22 +78,38 @@ export function setupScreen(app: App) {
     },
   });
 
-  const sessions = loadSessions();
-  const history = sessions.length
-    ? h('section', { class: 'card' },
-        h('h2', {}, 'Past sessions'),
-        h('ul', { class: 'history' },
-          sessions.map((x) =>
-            h('li', {},
-              h('button', { type: 'button', class: 'link', onclick: () => app.go('summary', x) },
-                h('span', {}, new Date(x.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })),
-                h('span', { class: 'hint' }, `${x.setup.mode} · ${x.setup.format} · ${fmtTime(x.summary.duration)} · ${x.summary.strokeTotal.us} strokes`),
-              ),
+  const history = h('section', { class: 'card', hidden: true });
+  const renderHistory = (items: SessionListItem[], fromServer: boolean) => {
+    if (!items.length) return;
+    const local = loadSessions();
+    const open = async (id: string) => {
+      const s = local.find((x) => x.id === id) ?? (await getRemote(id));
+      if (s) app.go('summary', s);
+      else error.textContent = 'Could not load that session. Check your connection.';
+    };
+    history.hidden = false;
+    history.replaceChildren(
+      h('h2', {}, 'Past sessions', h('span', { class: 'hint' }, fromServer ? ' synced with the server' : ' on this phone')),
+      h('ul', { class: 'history' },
+        items.map((x) =>
+          h('li', {},
+            h('button', { type: 'button', class: 'link', onclick: () => void open(x.id) },
+              h('span', {}, new Date(x.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })),
+              h('span', { class: 'hint' }, `${x.mode} · ${x.format} · ${fmtTime(x.duration)} · ${x.strokes} strokes`),
             ),
           ),
         ),
-      )
-    : null;
+      ),
+    );
+  };
+  const localItems = loadSessions().map(toListItem);
+  renderHistory(localItems, false);
+  void listRemote().then((remote) => {
+    if (!remote || !history.isConnected) return;
+    const seen = new Set(remote.map((x) => x.id));
+    const merged = [...remote, ...localItems.filter((x) => !seen.has(x.id))].sort((p, q) => q.date.localeCompare(p.date));
+    renderHistory(merged, true);
+  });
 
   app.root.replaceChildren(
     h('main', { class: 'page' },

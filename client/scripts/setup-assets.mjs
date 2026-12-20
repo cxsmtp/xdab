@@ -5,11 +5,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const wasmSrc = join(root, 'node_modules/@mediapipe/tasks-vision/wasm');
+const wasmSrc = [root, join(root, '..')]
+  .map((d) => join(d, 'node_modules/@mediapipe/tasks-vision/wasm'))
+  .find((d) => existsSync(d));
 const wasmDst = join(root, 'public/mediapipe/wasm');
 const modelDst = join(root, 'public/models');
 
-if (existsSync(wasmSrc)) {
+if (wasmSrc) {
   mkdirSync(wasmDst, { recursive: true });
   for (const f of readdirSync(wasmSrc)) {
     if (f.startsWith('vision_')) cpSync(join(wasmSrc, f), join(wasmDst, f));

@@ -1,4 +1,4 @@
-import type { Pt, SessionSetup } from '../types';
+import type { Pt, SessionSetup } from '@xdab/shared';
 
 export type Screen = 'setup' | 'calibrate' | 'live' | 'summary';
 

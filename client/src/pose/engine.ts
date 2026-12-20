@@ -1,5 +1,5 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
-import type { RawPose } from '../types';
+import type { RawPose } from '@xdab/shared';
 
 const CDN_MODEL = (name: string) =>
   `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${name}/float16/latest/pose_landmarker_${name}.task`;

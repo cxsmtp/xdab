@@ -1,6 +1,5 @@
-import { HEAT_COLS, HEAT_ROWS, type TechniqueRow } from '../analysis/session';
-import { STROKE_LABEL, STROKE_ORDER } from '../labels';
-import type { SavedSession } from '../storage';
+import { HEAT_COLS, HEAT_ROWS, type SavedSession, type TechniqueRow } from '@xdab/shared';
+import { STROKE_LABEL, STROKE_ORDER } from '@xdab/shared';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
 

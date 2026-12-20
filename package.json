@@ -1,22 +1,20 @@
 {
   "name": "xdab",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
+  "workspaces": ["shared", "client", "server"],
   "scripts": {
-    "assets": "node scripts/setup-assets.mjs",
-    "postinstall": "node scripts/setup-assets.mjs",
-    "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@mediapipe/tasks-vision": "^1.5.0"
+    "dev": "npm run dev -w client",
+    "dev:server": "npm run dev -w server",
+    "build": "npm run build -w client && npm run build -w server",
+    "start": "npm start -w server",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p shared && tsc --noEmit -p client && tsc --noEmit -p server"
   },
   "devDependencies": {
-    "typescript": "^7.1.2",
-    "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
   }
 }

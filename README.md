@@ -33,18 +33,47 @@ both supported.
 All thresholds are in `src/config.ts`. They are first estimates and need tuning
 against real footage.
 
+## Structure
+
+```
+shared/   the rule engine: stroke detection, coaching rules, rallies, scoring,
+          court geometry and the data types. No browser or server code, so
+          both sides can use it and it is tested on its own.
+client/   the phone app: camera, pose model, court marking, live view, summary.
+server/   serves the built app and stores every finished session, so the
+          history is kept in one place and visible from any device.
+```
+
+The phone does all the analysis and works with no connection. Each finished
+session is saved on the phone first and uploaded when the server is reachable.
+
+Server API (`server/src/index.ts`):
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/health` | liveness check |
+| `GET /api/sessions` | list of sessions, newest first |
+| `GET /api/sessions/:id` | one full session |
+| `PUT /api/sessions/:id` | store a session (safe to repeat) |
+
+Sessions are stored as one JSON file each under `server/data/` (set `DATA_DIR`
+to move it). There are no user accounts yet: anyone who can reach the server
+can read and add sessions.
+
 ## Running it
 
 ```
-npm install     # also copies the pose runtime and downloads the models
-npm run dev     # then open the printed URL
+npm install
+npm run build   # builds the app and the server
+npm start       # serves both on http://localhost:3000 (set PORT to change)
 npm test        # rule-engine tests on synthetic swings
-npm run build   # static site in dist/, host it anywhere over HTTPS
 ```
 
-Phone cameras only work over HTTPS (or on localhost), so to use it at a court,
-deploy `dist/` to any static host and open it on the phone. "Analyse a video"
-runs the same analysis on a recorded clip.
+For development run `npm run dev:server` and `npm run dev` side by side.
+
+Phone cameras only work over HTTPS (or on localhost), so to use it at a court
+the server must be hosted behind HTTPS. "Analyse a video" runs the same
+analysis on a recorded clip.
 
 ## Known limits
 

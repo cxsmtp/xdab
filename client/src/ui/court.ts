@@ -1,5 +1,5 @@
-import { applyH, COURT_L, COURT_W, NET_Y, type Homography } from '../geometry';
-import type { Pt } from '../types';
+import { applyH, COURT_L, COURT_W, NET_Y, type Homography } from '@xdab/shared';
+import type { Pt } from '@xdab/shared';
 
 /** Court markings as line segments in court metres; the net is listed first. */
 export const COURT_LINES: [Pt, Pt][] = (() => {

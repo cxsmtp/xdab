@@ -1,12 +1,13 @@
-import { Session, topCue, type FeedbackRecord, type PlayerKey } from '../analysis/session';
-import { courtHomography } from '../geometry';
-import { describeStroke } from '../labels';
+import { Session, topCue, type FeedbackRecord, type PlayerKey } from '@xdab/shared';
+import { courtHomography } from '@xdab/shared';
+import { describeStroke } from '@xdab/shared';
 import { PoseEngine } from '../pose/engine';
-import { SKELETON } from '../pose/landmarks';
-import { Tracker } from '../pose/tracker';
-import { Scoreboard } from '../scoring';
-import { saveSession, type SavedSession } from '../storage';
-import type { Feedback, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '../types';
+import { SKELETON } from '@xdab/shared';
+import { Tracker } from '@xdab/shared';
+import { Scoreboard } from '@xdab/shared';
+import { syncSessions } from '../api';
+import { saveSession } from '../storage';
+import type { Feedback, SavedSession, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '@xdab/shared';
 import { createStage, type App } from './app';
 import { projectLines } from './court';
 import { h } from './dom';
@@ -249,13 +250,14 @@ export async function liveScreen(app: App) {
     void wakeLock?.release();
     stage.dispose();
     const saved: SavedSession = {
-      id: Date.now(),
+      id: crypto.randomUUID(),
       date: new Date().toISOString(),
       setup: structuredClone(setup),
       summary: session.summary(),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };
     saveSession(saved);
+    void syncSessions();
     app.releaseMedia();
     app.go('summary', saved);
   }

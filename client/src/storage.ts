@@ -1,15 +1,11 @@
-import type { SessionSummary } from './analysis/session';
-import type { Pt, SessionSetup } from './types';
+import type { Pt, SavedSession, SessionSetup } from '@xdab/shared';
 
-export interface SavedSession {
-  id: number;
-  date: string;
-  setup: SessionSetup;
-  summary: SessionSummary;
-  score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
+/** A session kept on the phone; `synced` is set once the server has it. */
+export interface LocalSession extends SavedSession {
+  synced?: boolean;
 }
 
-const KEY = 'xdab.sessions';
+const KEY = 'xdab.sessions.v2';
 const read = <T>(k: string, fallback: T): T => {
   try {
     const v = localStorage.getItem(k);
@@ -26,8 +22,9 @@ const write = (k: string, v: unknown) => {
   }
 };
 
-export const loadSessions = () => read<SavedSession[]>(KEY, []);
-export const saveSession = (s: SavedSession) => write(KEY, [s, ...loadSessions()].slice(0, 30));
+export const loadSessions = () => read<LocalSession[]>(KEY, []);
+export const saveSession = (s: LocalSession) => write(KEY, [s, ...loadSessions().filter((x) => x.id !== s.id)].slice(0, 50));
+export const markSynced = (id: string) => write(KEY, loadSessions().map((x) => (x.id === id ? { ...x, synced: true } : x)));
 export const loadSetup = () => read<SessionSetup | null>('xdab.setup', null);
 export const saveSetup = (s: SessionSetup) => write('xdab.setup', s);
 export const loadCorners = () => read<Pt[] | null>('xdab.corners', null);
