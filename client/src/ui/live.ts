@@ -2,6 +2,7 @@ import { Session, topCue, type FeedbackRecord, type PlayerKey } from '@xdab/shar
 import { courtHomography } from '@xdab/shared';
 import { describeStroke } from '@xdab/shared';
 import { PoseEngine } from '../pose/engine';
+import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
 import { Tracker } from '@xdab/shared';
 import { Scoreboard } from '@xdab/shared';
@@ -19,12 +20,10 @@ let cached: { key: string; engine: Promise<PoseEngine> } | null = null;
 
 /** Start loading the pose model (reused if the settings haven't changed). */
 export function warmEngine(setup: SessionSetup): Promise<PoseEngine> {
-  // One spare detection keeps a bystander from stealing a player's place.
-  const numPoses = setup.format === 'singles' ? 3 : 5;
-  const key = `${setup.model}:${numPoses}`;
+  const key = setup.model;
   if (cached?.key !== key) {
     cached?.engine.then((e) => e.close(), () => {});
-    const engine = PoseEngine.create(setup.model, numPoses);
+    const engine = PoseEngine.create(setup.model);
     cached = { key, engine };
     engine.catch(() => { if (cached?.engine === engine) cached = null; });
   }
@@ -43,6 +42,7 @@ export async function liveScreen(app: App) {
   const engine = await warmEngine(setup);
   const session = new Session(setup);
   const tracker = new Tracker(H.toCourt, setup.format);
+  const finder = new PlayerFinder(H.toImage, H.toCourt, (video.videoWidth || 16) / (video.videoHeight || 9), setup.format === 'singles' ? 1 : 2);
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
   const lines = projectLines(H.toImage);
   // Fixed from the start so voice notes recorded during play attach to this session.
@@ -221,7 +221,7 @@ export async function liveScreen(app: App) {
     const t = app.source === 'file' ? mediaTime : now / 1000;
     let tracked: TrackedPose[] = [];
     try {
-      tracked = tracker.update(engine.detect(video), t);
+      tracked = tracker.update(engine.detect(video, finder), t);
     } catch (e) {
       notice.textContent = `Tracking error: ${(e as Error).message}`;
       return;
@@ -267,6 +267,7 @@ export async function liveScreen(app: App) {
       setup: structuredClone(setup),
       summary: session.summary(),
       log: session.strokeLog(),
+      ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };
     saveSession(saved);

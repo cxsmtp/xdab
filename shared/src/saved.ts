@@ -13,6 +13,9 @@ export interface SavedSession {
   log?: StrokeLogEntry[];
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */
   owner?: { id: string; name: string };
+  /** Set when a coach or admin recorded this session for one of their players. */
+  playerId?: string;
+  playerName?: string;
 }
 
 /** One stroke, reduced to the few numbers needed to review a session later. */
@@ -41,6 +44,7 @@ export interface User {
   email: string;
   name: string;
   isCoach: boolean;
+  isAdmin?: boolean;
   coach: { id: string; name: string } | null;
 }
 

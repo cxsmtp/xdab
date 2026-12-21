@@ -14,6 +14,12 @@ export const CFG = {
     refractory: 0.45,
     /** Tracking gap after which a half-detected swing is discarded. */
     maxGap: 0.3,
+    /** Below this the pose model is guessing where the wrist is. */
+    minWristVisibility: 0.5,
+    /** The shuttle cannot be hit twice within this time by anyone (flight time across the net). */
+    minBetweenHits: 0.2,
+    /** One pair cannot hit twice within this time: the shuttle has to go over and come back. */
+    minBetweenTeamHits: 0.45,
   },
   classify: {
     /** Wrist height above the shoulder line, in torso lengths. */
@@ -26,7 +32,7 @@ export const CFG = {
     /** Distance from the net (m) that bounds the front and mid court. */
     frontDepth: 2.3,
     midDepth: 4.5,
-    jumpRise: 0.12,
+    jumpRise: 0.2,
   },
   rally: {
     /** Seconds without any stroke before the rally is considered over. */

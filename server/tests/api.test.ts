@@ -41,7 +41,7 @@ const session = (id: string) => ({
 beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'xdab-test-'));
   proc = spawn(process.execPath, ['--no-warnings', join(__dirname, '../dist/index.js')], {
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, DEV_SHOW_CODE: '1', MAIL_API_TOKEN: '', MAIL_MAILBOX_ID: '' },
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, DEV_SHOW_CODE: '1', ADMIN_EMAILS: 'boss@example.com', MAIL_API_TOKEN: '', MAIL_MAILBOX_ID: '' },
     stdio: 'ignore',
   });
   for (let i = 0; i < 50; i++) {
@@ -153,5 +153,37 @@ describe('players, coaches, sessions and notes', () => {
     expect((await call('PUT', 'sessions/abc', { token: p.token, body: {} })).status).toBe(400);
     expect((await call('PUT', `sessions/${id}`, { token: p.token, body: { id: 'x' } })).status).toBe(400);
     expect((await call('PUT', `sessions/${id}`, { token: p.token, body: { ...session(id), summary: {} } })).status).toBe(400);
+  });
+});
+
+describe('admin', () => {
+  it('lets an admin create profiles, record sessions for them and see everything; nobody else can', async () => {
+    const admin = await signIn('boss@example.com', 'Boss');
+    expect(admin.user.isAdmin).toBe(true);
+    const other = await signIn('nosy@example.com', 'Nosy', { isCoach: true });
+    expect(other.user.isAdmin).toBe(false);
+
+    // only the admin can create a profile
+    expect((await call('POST', 'admin/users', { token: other.token, body: { email: 'kid@example.com', name: 'Kid' } })).status).toBe(403);
+    expect((await call('POST', 'admin/users', { token: admin.token, body: { email: 'nope', name: 'Kid' } })).status).toBe(400);
+    const made = await call('POST', 'admin/users', { token: admin.token, body: { email: 'Kid@Example.com', name: 'Kid' } });
+    expect(made.status).toBe(200);
+    expect((await call('POST', 'admin/users', { token: admin.token, body: { email: 'kid@example.com', name: 'Kid' } })).status).toBe(409);
+
+    // the admin records a session for that player; a coach who is not theirs cannot
+    const id = randomUUID();
+    expect((await call('PUT', `sessions/${id}`, { token: other.token, body: { ...session(id), playerId: made.body.id } })).status).toBe(404);
+    expect((await call('PUT', `sessions/${id}`, { token: admin.token, body: { ...session(id), playerId: made.body.id } })).status).toBe(200);
+    expect((await call('GET', `sessions/${id}`, { token: other.token })).status).toBe(404);
+    expect((await call('GET', 'players', { token: admin.token })).body.some((p: any) => p.id === made.body.id && p.sessions === 1)).toBe(true);
+    expect((await call('GET', `sessions?player=${made.body.id}`, { token: admin.token })).body).toHaveLength(1);
+
+    // the player signs in later with the same email and finds the profile and the session waiting
+    const req = await call('POST', 'auth/request', { body: { email: 'kid@example.com' } });
+    const ver = await call('POST', 'auth/verify', { body: { email: 'kid@example.com', code: req.body.devCode } });
+    expect(ver.body.user.name).toBe('Kid');
+    expect(ver.body.user.id).toBe(made.body.id);
+    const mine = await call('GET', 'sessions', { token: ver.body.token });
+    expect(mine.body.map((x: any) => x.id)).toEqual([id]);
   });
 });

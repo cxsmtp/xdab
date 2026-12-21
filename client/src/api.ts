@@ -76,6 +76,22 @@ export async function signOut() {
   remember(null, null);
 }
 export const searchCoaches = (q: string) => request<CoachListItem[]>('GET', `coaches?q=${encodeURIComponent(q)}`);
+export const createProfile = (email: string, name: string, isCoach: boolean) =>
+  request<{ id: string; name: string }>('POST', 'admin/users', { email, name, isCoach });
+
+/**
+ * Whether this server can email sign-in codes. Until it can, nobody is able to
+ * sign in, so the app stays usable without an account; once it can, an account
+ * is required. The last known answer is remembered for offline starts.
+ */
+export const signInAvailable = () => localStorage.getItem('xdab.signin') !== 'off';
+export async function checkSignIn(): Promise<boolean> {
+  const r = await request<{ ok: boolean; mail: boolean; devCodes?: boolean }>('GET', 'health');
+  if (r.ok) localStorage.setItem('xdab.signin', r.data.mail || r.data.devCodes ? 'on' : 'off');
+  return signInAvailable();
+}
+/** True when the app must show the sign-in or profile screen before anything else. */
+export const needsAccount = () => signInAvailable() && !cachedUser()?.name;
 export const listPlayers = () => request<PlayerListItem[]>('GET', 'players');
 
 // ---- sessions --------------------------------------------------------------

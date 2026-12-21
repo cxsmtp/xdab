@@ -1,6 +1,6 @@
 import './style.css';
 import type { PlayerListItem, SessionSetup } from '@xdab/shared';
-import { refreshUser, syncAll } from './api';
+import { checkSignIn, needsAccount, refreshUser, syncAll } from './api';
 import { loadCorners, loadSetup } from './storage';
 import { DEFAULT_CORNERS, type App, type Screen } from './ui/app';
 import { calibrateScreen } from './ui/calibrate';
@@ -26,7 +26,10 @@ const app: App = {
   source: 'camera',
   stream: null,
   corners: loadCorners() ?? DEFAULT_CORNERS.map((c) => ({ ...c })),
+  forPlayer: null,
   go(screen: Screen, data?: unknown) {
+    // Everyone needs a profile (email and name) before using the app.
+    if (needsAccount()) return accountScreen(app);
     if (screen === 'setup') setupScreen(app);
     else if (screen === 'calibrate') calibrateScreen(app);
     else if (screen === 'summary') summaryScreen(app, data as SummaryInput);
@@ -51,6 +54,9 @@ const app: App = {
 };
 
 app.go('setup');
-// Upload anything recorded while offline.
-void refreshUser().then(() => syncAll());
+// Upload anything recorded while offline, and pick up whether sign-in is required.
+void Promise.all([checkSignIn(), refreshUser()]).then(() => {
+  if (needsAccount() || app.root.querySelector('[data-gate]')) app.go('setup');
+  void syncAll();
+});
 window.addEventListener('online', () => void syncAll());

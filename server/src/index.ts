@@ -93,6 +93,18 @@ const clientIp = (req: IncomingMessage) =>
 
 // ---- users -----------------------------------------------------------------
 
+/** Accounts that may create profiles for other people and see every session. */
+const ADMIN_EMAILS = new Set((process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+const isAdmin = (u: Row) => ADMIN_EMAILS.has(u.email as string);
+const cleanName = (v: unknown) => {
+  const name = String(v ?? '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 60) fail(400, 'name must be 1 to 60 characters');
+  return name;
+};
+/** Whether `user` may record sessions for, and read the sessions of, `playerId`. */
+const looksAfter = (user: Row, playerId: string) =>
+  isAdmin(user) || (user.is_coach === 1 && !!get('SELECT id FROM users WHERE id = ? AND coach_id = ?', playerId, user.id as string));
+
 function toUser(u: Row): User {
   const coach = u.coach_id ? get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.coach_id as string) : undefined;
   return {
@@ -100,6 +112,7 @@ function toUser(u: Row): User {
     email: u.email as string,
     name: u.name as string,
     isCoach: u.is_coach === 1,
+    isAdmin: isAdmin(u),
     coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
   };
 }
@@ -117,7 +130,7 @@ function readableSession(user: Row, id: string): Row {
   const s = get(
     `SELECT s.*, o.name AS owner_name, o.coach_id AS owner_coach
        FROM sessions s JOIN users o ON o.id = s.user_id WHERE s.id = ?`, id);
-  if (!s || (s.user_id !== user.id && !(s.owner_coach === user.id && user.is_coach === 1))) fail(404, 'session not found');
+  if (!s || (s.user_id !== user.id && !isAdmin(user) && !(s.owner_coach === user.id && user.is_coach === 1))) fail(404, 'session not found');
   return s as Row;
 }
 
@@ -141,7 +154,7 @@ const routes: { method: string; path: RegExp; handler: Handler }[] = [];
 const route = (method: string, path: string, handler: Handler) =>
   routes.push({ method, path: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler });
 
-route('GET', 'health', () => ({ ok: true, mail: mailConfigured }));
+route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1' }));
 
 route('POST', 'auth/request', async (req) => {
   const body = await readJson(req);
@@ -209,9 +222,7 @@ route('PATCH', 'me', async (req) => {
   const user = auth(req);
   const body = await readJson(req);
   if ('name' in body) {
-    const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
-    if (!name || name.length > 60) fail(400, 'name must be 1 to 60 characters');
-    run('UPDATE users SET name = ? WHERE id = ?', name, user.id as string);
+    run('UPDATE users SET name = ? WHERE id = ?', cleanName(body.name), user.id as string);
   }
   if ('isCoach' in body) {
     run('UPDATE users SET is_coach = ? WHERE id = ?', body.isCoach ? 1 : 0, user.id as string);
@@ -242,15 +253,31 @@ route('GET', 'coaches', (req, _res, _p, url): CoachListItem[] => {
 /** The players who have chosen the caller as their coach. */
 route('GET', 'players', (req): PlayerListItem[] => {
   const user = auth(req);
-  if (user.is_coach !== 1) fail(403, 'only coaches have players');
+  if (user.is_coach !== 1 && !isAdmin(user)) fail(403, 'only coaches have players');
   return all(
     `SELECT u.id, u.name, u.email, COUNT(s.id) AS sessions, MAX(s.date) AS last
-       FROM users u LEFT JOIN sessions s ON s.user_id = u.id WHERE u.coach_id = ? GROUP BY u.id ORDER BY last DESC`,
-    user.id as string,
+       FROM users u LEFT JOIN sessions s ON s.user_id = u.id WHERE (u.coach_id = ? OR ? = 1) AND u.id != ?
+       GROUP BY u.id ORDER BY last DESC, u.name`,
+    user.id as string, isAdmin(user) ? 1 : 0, user.id as string,
   ).map((p) => ({
     id: p.id as string, name: (p.name as string) || (p.email as string).split('@')[0],
     sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null,
   }));
+});
+
+/** An admin sets up a profile for someone; that person then signs in with the same email. */
+route('POST', 'admin/users', async (req) => {
+  const user = auth(req);
+  if (!isAdmin(user)) fail(403, 'admins only');
+  const body = await readJson(req);
+  const email = String(body.email ?? '').trim().toLowerCase();
+  if (!EMAIL.test(email) || email.length > 200) fail(400, 'enter a valid email address');
+  const name = cleanName(body.name);
+  const existing = get('SELECT id FROM users WHERE email = ?', email);
+  if (existing) fail(409, 'someone with that email already has a profile');
+  const id = randomUUID();
+  run('INSERT INTO users (id, email, name, is_coach, created_at) VALUES (?, ?, ?, ?, ?)', id, email, name, body.isCoach ? 1 : 0, new Date().toISOString());
+  return { id, name };
 });
 
 route('GET', 'sessions', (req, _res, _p, url): SessionListItem[] => {
@@ -258,7 +285,7 @@ route('GET', 'sessions', (req, _res, _p, url): SessionListItem[] => {
   const player = url.searchParams.get('player');
   let owner = user.id as string;
   if (player && player !== owner) {
-    if (!get('SELECT id FROM users WHERE id = ? AND coach_id = ?', player, owner) || user.is_coach !== 1) fail(404, 'player not found');
+    if (!looksAfter(user, player) || !get('SELECT id FROM users WHERE id = ?', player)) fail(404, 'player not found');
     owner = player;
   }
   return all('SELECT id, date, mode, format, duration, strokes FROM sessions WHERE user_id = ? ORDER BY date DESC LIMIT 500', owner).map(listItem);
@@ -278,8 +305,14 @@ route('PUT', 'sessions/:id', async (req, _res, [id]) => {
   const { setup, summary } = body;
   if (!isObject(setup) || !['practice', 'match'].includes(setup.mode as string) || !['singles', 'doubles'].includes(setup.format as string)) fail(400, 'setup is missing or invalid');
   if (!isObject(summary) || typeof summary.duration !== 'number' || !isObject(summary.strokeTotal) || typeof summary.strokeTotal.us !== 'number') fail(400, 'summary is missing or invalid');
+  // A coach or admin can record a session on their own phone for one of their players.
+  let owner = user.id as string;
+  if (typeof body.playerId === 'string' && body.playerId !== owner) {
+    if (!looksAfter(user, body.playerId) || !get('SELECT id FROM users WHERE id = ?', body.playerId)) fail(404, 'player not found');
+    owner = body.playerId;
+  }
   const existing = get('SELECT user_id FROM sessions WHERE id = ?', id);
-  if (existing && existing.user_id !== user.id) fail(403, 'this session belongs to another account');
+  if (existing && existing.user_id !== owner) fail(403, 'this session belongs to another account');
   delete body.owner;
   const sm = summary as { duration: number; strokeTotal: { us: number } };
   const st = setup as { mode: string; format: string };
@@ -287,7 +320,7 @@ route('PUT', 'sessions/:id', async (req, _res, [id]) => {
     `INSERT INTO sessions (id, user_id, date, mode, format, duration, strokes, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET date = excluded.date, mode = excluded.mode, format = excluded.format,
        duration = excluded.duration, strokes = excluded.strokes, data = excluded.data`,
-    id, user.id as string, body.date as string, st.mode, st.format, sm.duration, Math.round(sm.strokeTotal.us), JSON.stringify(body));
+    id, owner, body.date as string, st.mode, st.format, sm.duration, Math.round(sm.strokeTotal.us), JSON.stringify(body));
   return { id };
 });
 

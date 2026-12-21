@@ -142,7 +142,7 @@ export class Session {
       const cy = Math.min(HEAT_ROWS - 1, Math.max(0, Math.floor((own.y - NET_Y) / CELL)));
       st.heat[cy * HEAT_COLS + cx]++;
 
-      if (raw) {
+      if (raw && this.possible(raw.t, this.teamOf(p.slot))) {
         const team = this.teamOf(p.slot);
         const ev: StrokeEvent = {
           id: this.nextId++, slot: p.slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
@@ -161,6 +161,22 @@ export class Session {
       }
     }
     if (this.rally && t - this.lastStrokeT > CFG.rally.gap) this.endRally();
+  }
+
+  /**
+   * Physics check: the shuttle needs time to cross the net, so two hits cannot
+   * come almost together, and one pair cannot hit twice in quick succession.
+   * A swing that breaks this is a practice swing, a feint or a tracking glitch.
+   */
+  private possible(t: number, team: Team): boolean {
+    const c = CFG.stroke;
+    for (let i = this.strokes.length - 1; i >= 0; i--) {
+      const s = this.strokes[i];
+      const gap = Math.abs(t - s.t);
+      if (gap >= c.minBetweenTeamHits) break;
+      if (gap < c.minBetweenHits || s.team === team) return false;
+    }
+    return true;
   }
 
   private recordStroke(ev: StrokeEvent) {

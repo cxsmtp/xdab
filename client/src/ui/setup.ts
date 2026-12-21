@@ -1,5 +1,5 @@
 import { toListItem, type SessionListItem } from '@xdab/shared';
-import { cachedUser, getRemote, listRemote } from '../api';
+import { cachedUser, getRemote, listPlayers, listRemote } from '../api';
 import { openCamera } from '../camera';
 import { loadSessions, saveSetup } from '../storage';
 import type { Handedness } from '@xdab/shared';
@@ -69,6 +69,26 @@ export function setupScreen(app: App) {
     }
   };
 
+  // A coach or admin can record on their own phone for one of their players.
+  const forWho = h('label', { class: 'field', hidden: true });
+  if (user?.isCoach || user?.isAdmin) {
+    void listPlayers().then((r) => {
+      if (!r.ok || !r.data.length) return;
+      const select = h('select', {
+        'aria-label': 'Who this session is for',
+        onchange: () => {
+          const p = r.data.find((x) => x.id === select.value);
+          app.forPlayer = p ? { id: p.id, name: p.name } : null;
+        },
+      },
+        h('option', { value: '' }, `Me (${user.name})`),
+        r.data.map((p) => h('option', { value: p.id, selected: app.forPlayer?.id === p.id }, p.name)),
+      );
+      forWho.replaceChildren(h('span', {}, 'This session is for'), select);
+      forWho.hidden = false;
+    });
+  } else app.forPlayer = null;
+
   const fileInput = h('input', {
     type: 'file', accept: 'video/*', hidden: true,
     onchange: (e: Event) => {
@@ -117,13 +137,14 @@ export function setupScreen(app: App) {
     h('main', { class: 'page' },
       h('header', { class: 'brand row' },
         h('div', { class: 'grow' }, h('h1', {}, 'XDab'), h('p', {}, 'Badminton stroke and movement coach')),
-        user?.isCoach && h('button', { type: 'button', onclick: () => app.go('coach') }, 'My players'),
+        (user?.isCoach || user?.isAdmin) && h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players'),
         h('button', { type: 'button', onclick: () => app.go('account') }, user ? user.name || 'Profile' : 'Sign in'),
       ),
       h('section', { class: 'card' },
         h('h2', {}, 'Session'),
         segmented([{ value: 'practice', label: 'Practice' }, { value: 'match', label: 'Match' }], s.mode, (v) => (s.mode = v)),
         segmented([{ value: 'singles', label: 'Singles' }, { value: 'doubles', label: 'Doubles' }], s.format, (v) => { s.format = v; renderPlayers(); }),
+        forWho,
         players,
       ),
       h('section', { class: 'card' },

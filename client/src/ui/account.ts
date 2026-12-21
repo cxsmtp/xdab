@@ -1,5 +1,5 @@
 import type { CoachListItem, User } from '@xdab/shared';
-import { cachedUser, refreshUser, requestCode, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
+import { cachedUser, needsAccount, refreshUser, requestCode, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
 import type { App } from './app';
 import { h } from './dom';
 
@@ -12,9 +12,9 @@ export function accountScreen(app: App) {
 
 function page(app: App, title: string, ...children: (Node | null | false)[]) {
   app.root.replaceChildren(
-    h('main', { class: 'page' },
+    h('main', { class: 'page', 'data-gate': needsAccount() ? '1' : null },
       h('header', { class: 'brand row' },
-        h('button', { type: 'button', onclick: () => app.go('setup') }, 'Back'),
+        !needsAccount() && h('button', { type: 'button', onclick: () => app.go('setup') }, 'Back'),
         h('h1', {}, title),
       ),
       ...children,
@@ -67,7 +67,7 @@ function signIn(app: App) {
         askCode(address, r.data.devCode);
       },
     },
-      h('p', {}, 'Sign in with your email to keep every session, see them on any device, and share them with your coach. New here? The same step creates your account.'),
+      h('p', {}, 'XDab needs your email before you start. Every session is kept under your profile, on any device, and you can share it with your coach. New here? The same step creates your profile.'),
       email, error,
       h('div', { class: 'actions' }, send),
     ),
@@ -117,7 +117,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
   };
   renderCoach();
 
-  page(app, welcome ? 'Welcome' : 'Your profile',
+  page(app, welcome || !user.name ? 'Welcome: set up your profile' : 'Your profile',
     h('form', {
       class: 'card',
       onsubmit: (e: Event) => {
@@ -135,12 +135,12 @@ function profile(app: App, user: User, welcome = false, message = '') {
       error, status,
     ),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
-    user.isCoach && h('section', { class: 'card' },
-      h('h2', {}, 'Coaching'),
-      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, 'My players')),
+    (user.isCoach || !!user.isAdmin) && !!user.name && h('section', { class: 'card' },
+      h('h2', {}, user.isAdmin ? 'Admin' : 'Coaching'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players')),
     ),
     h('div', { class: 'actions' },
-      h('button', { type: 'button', class: 'primary', onclick: () => app.go('setup') }, 'Done'),
+      !!user.name && h('button', { type: 'button', class: 'primary', onclick: () => app.go('setup') }, 'Done'),
       h('button', { type: 'button', class: 'danger', onclick: async () => { await signOut(); app.go('setup'); } }, 'Sign out'),
     ),
   );

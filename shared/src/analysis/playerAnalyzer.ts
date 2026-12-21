@@ -11,9 +11,11 @@ export interface Sample {
   torso: number;
   speedR: number;
   speedL: number;
-  /** Image-space hip and ankle heights in torso lengths (larger = lower). */
+  /** Image-space hip height in torso lengths (larger = lower). */
   hipYn: number;
-  ankleYn: number;
+  /** Image-space height of the lower foot and torso length, in frame heights. */
+  ankleY: number;
+  torsoImg: number;
 }
 
 export interface SwingWindow {
@@ -108,10 +110,13 @@ export class PlayerAnalyzer {
     const torso = Math.max(0.2, dist3(shoulderMid(w), mid3(w[L.lHip], w[L.rHip])));
     const im = p.image;
     const torsoImg = Math.max(1e-4, Math.abs(mid(im[L.lShoulder], im[L.rShoulder]).y - mid(im[L.lHip], im[L.rHip]).y));
+    // Speed over a two-frame baseline: a real swing lasts several frames, while a
+    // one-frame glitch in the pose model is halved. A wrist the model can't see
+    // well (hidden behind the body or the net) is not trusted at all.
+    const ref = this.samples.length >= 2 ? this.samples[this.samples.length - 2] : last;
     const speed = (idx: number) => {
-      if (!last) return 0;
-      const dt = t - last.t;
-      return Math.hypot(w[idx].x - last.w[idx].x, w[idx].y - last.w[idx].y) / dt;
+      if (!ref || (p.world[idx].visibility ?? 1) < CFG.stroke.minWristVisibility) return 0;
+      return Math.hypot(w[idx].x - ref.w[idx].x, w[idx].y - ref.w[idx].y) / (t - ref.t);
     };
     const s: Sample = {
       t,
@@ -121,7 +126,8 @@ export class PlayerAnalyzer {
       speedR: speed(L.rWrist),
       speedL: speed(L.lWrist),
       hipYn: mid(im[L.lHip], im[L.rHip]).y / torsoImg,
-      ankleYn: Math.max(im[L.lAnkle].y, im[L.rAnkle].y) / torsoImg,
+      ankleY: Math.max(im[L.lAnkle].y, im[L.rAnkle].y),
+      torsoImg,
     };
     this.samples.push(s);
     while (this.samples.length && t - this.samples[0].t > 4) this.samples.shift();
@@ -193,9 +199,14 @@ export class PlayerAnalyzer {
 
     const court = contact.court;
     const zone = zoneOf(this.side, court);
-    const base = median(inRange(win, peakT - 0.6, peakT - 0.3).map((x) => x.ankleYn));
-    const lift = Math.min(...inRange(win, peakT - 0.15, peakT + 0.15).map((x) => x.ankleYn));
-    const jump = base > 0 && base - lift >= k.jumpRise;
+    // A jump: the lower foot leaves the floor and comes back down. Measured in
+    // torso lengths against one steady torso size, so leaning doesn't count, and
+    // feet that only move up the picture (running away from the camera) don't either.
+    const torsoPx = median(win.map((x) => x.torsoImg));
+    const base = median(inRange(win, peakT - 0.6, peakT - 0.3).map((x) => x.ankleY));
+    const top = Math.min(...inRange(win, peakT - 0.15, peakT + 0.15).map((x) => x.ankleY));
+    const landed = median(inRange(win, peakT + 0.2, peakT + 0.4).map((x) => x.ankleY));
+    const jump = base > 0 && (base - top) / torsoPx >= k.jumpRise && (landed - top) / torsoPx >= 0.6 * k.jumpRise;
 
     // Which side of the body the hand came from on its way to the shuttle.
     const approach = inRange(win, peakT - 0.15, peakT - 0.02);

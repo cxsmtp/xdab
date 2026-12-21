@@ -9,6 +9,8 @@ export interface App {
   source: 'camera' | 'file';
   stream: MediaStream | null;
   corners: Pt[];
+  /** The player this session is recorded for, when it is not the signed-in person. */
+  forPlayer: { id: string; name: string } | null;
   go(screen: Screen, data?: unknown): void;
   /** Stop the camera / release the video file. */
   releaseMedia(): void;

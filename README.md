@@ -83,6 +83,14 @@ Data is one SQLite file plus the audio files, under `server/data/` (set
 need `MAIL_API_TOKEN` and `MAIL_MAILBOX_ID`; for local development set
 `DEV_SHOW_CODE=1` and the code is filled in for you.
 
+Once the server can send sign-in codes, a profile (email and name) is required
+before the app can be used at all. Until then it stays open so it can be tried.
+
+`ADMIN_EMAILS` (comma-separated) names the admins. An admin can create a profile
+for anyone (`POST admin/users`), sees every player, and, like a coach with their
+own players, can record a session on their own phone for a chosen player. That
+player finds the profile and sessions waiting when they sign in with that email.
+
 ## Running it
 
 ```
@@ -104,5 +112,12 @@ analysis on a recorded clip.
   won the rally; the point winner is a one-tap input.
 - Stroke types are inferred from the body alone. Smash vs clear vs drop is the
   least certain distinction.
-- Far-side players are small in the picture and tracked less reliably.
+- Players are found by zooming into each court half and then following each
+  player with a close crop, so far-side players are tracked too. A player hidden
+  behind a partner or lying on the floor is still lost for those frames.
+- Measured on broadcast clips of elite doubles (`client/eval.html` is the
+  frame-by-frame harness used): about half of the detected strokes line up with
+  an audible hit, and about half of the audible hits are detected. Swing speed
+  alone is not enough for fast, compact doubles strokes; using the sound of the
+  hit as the trigger is the planned next step.
 - In doubles, two partners crossing close together can swap identities.
