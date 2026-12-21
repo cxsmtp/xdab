@@ -9,3 +9,4 @@ export * from './pose/tracker';
 export * from './analysis/playerAnalyzer';
 export * from './analysis/rules';
 export * from './analysis/session';
+export * from './vision/courtDetect';

@@ -1,4 +1,6 @@
-import { courtHomography } from '@xdab/shared';
+import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
+import { currentCameraId, listCameras, openCamera, rememberCamera, type CameraInfo } from '../camera';
+import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
 import { projectLines } from './court';
@@ -6,22 +8,36 @@ import { h } from './dom';
 import { warmEngine } from './live';
 
 const NAMES = ['Far left corner', 'Far right corner', 'Near right corner', 'Near left corner'];
+const SVG = 'http://www.w3.org/2000/svg';
 
+/**
+ * Court set-up. The app looks for the nearest court's lines by itself and, on
+ * phones with several rear lenses, tries each to find the view that shows most
+ * of the court. Dragging a corner switches to manual placement.
+ */
 export function calibrateScreen(app: App) {
   const stage = createStage(app.video);
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 1 1');
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.classList.add('overlay');
-  const status = h('span', { class: 'hint' }, 'Loading tracking…');
+  const title = h('strong', {}, 'Looking for the court…');
+  const hint = h('span', { class: 'hint' }, 'Point the camera so the court nearest to you is in view.');
   const startBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Start');
+  const camBtn = h('button', { type: 'button', hidden: true }, 'Switch camera');
+  const autoBtn = h('button', { type: 'button' }, 'Place by hand');
+
+  let left = false;
+  let engineReady = false;
+  let manual = false;
+  let found: CourtDetection | null = null;
 
   const drawLines = () => {
     const H = courtHomography(app.corners);
     svg.replaceChildren();
     if (!H) return;
     projectLines(H.toImage).forEach(([a, b], i) => {
-      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      const line = document.createElementNS(SVG, 'line');
       line.setAttribute('x1', String(a.x)); line.setAttribute('y1', String(a.y));
       line.setAttribute('x2', String(b.x)); line.setAttribute('y2', String(b.y));
       line.setAttribute('class', i === 0 ? 'net' : i <= 4 ? 'outer' : 'inner');
@@ -29,14 +45,18 @@ export function calibrateScreen(app: App) {
     });
   };
 
+  const placeAll: (() => void)[] = [];
   const handles = app.corners.map((_, i) => {
     const el = h('div', { class: 'handle', role: 'slider', tabIndex: 0, 'aria-label': NAMES[i] });
     const place = () => {
       el.style.left = `${app.corners[i].x * 100}%`;
       el.style.top = `${app.corners[i].y * 100}%`;
     };
+    placeAll.push(place);
     const moveTo = (x: number, y: number) => {
-      app.corners[i] = { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+      // A court can run past the edge of the picture, so corners may sit outside it.
+      app.corners[i] = { x: Math.min(1.5, Math.max(-0.5, x)), y: Math.min(1.5, Math.max(-0.5, y)) };
+      setManual();
       place();
       drawLines();
     };
@@ -55,31 +75,168 @@ export function calibrateScreen(app: App) {
       e.preventDefault();
       moveTo(app.corners[i].x + d[0] * 0.005, app.corners[i].y + d[1] * 0.005);
     });
-    place();
     return el;
   });
+  const setCorners = (c: Pt[]) => {
+    app.corners = c.map((p) => ({ ...p }));
+    placeAll.forEach((f) => f());
+    drawLines();
+  };
   stage.frame.append(svg, ...handles);
-  drawLines();
+  // Until a court is found, nothing is drawn: a wrong guess would only mislead.
+  const showOverlay = (on: boolean) => {
+    svg.style.visibility = on ? '' : 'hidden';
+    handles.forEach((el) => (el.style.visibility = on ? '' : 'hidden'));
+  };
 
-  if (app.source === 'file') {
-    // Show a still from the start of the clip to line the court up against.
+  const refreshStart = () => {
+    startBtn.disabled = !(engineReady && (manual || found) && courtHomography(app.corners));
+  };
+  function setManual() {
+    if (manual) return;
+    manual = true;
+    showOverlay(true);
+    title.textContent = 'Placing the court by hand';
+    hint.textContent = 'Drag the four dots onto the outer corners of your court. The red line should run along the bottom of the net.';
+    autoBtn.textContent = 'Find court again';
+    refreshStart();
+  }
+  const setAuto = () => {
+    manual = false;
+    found = null;
+    misses = 0;
+    showOverlay(false);
+    title.textContent = 'Looking for the court…';
+    hint.textContent = 'Point the camera so the court nearest to you is in view.';
+    autoBtn.textContent = 'Place by hand';
+    refreshStart();
+  };
+
+  // ---- automatic detection ---------------------------------------------------
+  let misses = 0;
+  let last: CourtDetection | null = null;
+  let cameras: CameraInfo[] = [];
+  /** Best view seen on each camera while scanning lenses. */
+  const scores = new Map<string, number>();
+  let scanning = false;
+
+  const switchTo = async (deviceId: string) => {
+    app.stream?.getTracks().forEach((t) => t.stop());
+    app.stream = await openCamera(deviceId);
+    app.video.srcObject = app.stream;
+    await app.video.play();
+    found = null;
+    misses = 0;
+  };
+
+  /** No court on this lens: try the others once each, then settle on the best. */
+  const scanCameras = async () => {
+    if (scanning || cameras.length < 2) return;
+    scanning = true;
+    const startId = currentCameraId(app.stream);
+    try {
+      for (const cam of cameras) {
+        if (left || manual || scores.has(cam.deviceId)) continue;
+        title.textContent = 'Trying another camera lens…';
+        await switchTo(cam.deviceId);
+        let best = 0;
+        for (let i = 0; i < 4 && !left && !manual; i++) {
+          await new Promise((r) => setTimeout(r, 450));
+          best = Math.max(best, viewScore(findCourt(app.video)));
+        }
+        scores.set(cam.deviceId, best);
+      }
+      if (left || manual) return;
+      const [bestId, bestScore] = [...scores].sort((a, b) => b[1] - a[1])[0] ?? [startId, 0];
+      if (currentCameraId(app.stream) !== (bestScore > 0 ? bestId : startId)) await switchTo(bestScore > 0 ? bestId : startId);
+    } catch {
+      /* a lens that refuses to open is simply skipped */
+    } finally {
+      scanning = false;
+    }
+  };
+
+  const tick = () => {
+    if (left) return;
+    if (!manual && !scanning) {
+      const d = findCourt(app.video);
+      const id = currentCameraId(app.stream);
+      if (d) scores.set(id, Math.max(scores.get(id) ?? 0, viewScore(d)));
+      // A single frame can be confidently wrong; two frames in a row must agree.
+      const agrees = !!d && !!last && d.corners.every((c, i) => Math.hypot(c.x - last!.corners[i].x, c.y - last!.corners[i].y) < 0.05);
+      const confident = !!d && d.confidence > AUTO_ACCEPT;
+      last = confident ? d : null;
+      if (d && confident && agrees) {
+        // Keep the steadier of successive detections rather than flickering between them.
+        if (!found || d.confidence >= found.confidence - 0.05) {
+          found = d;
+          setCorners(d.corners);
+        }
+        misses = 0;
+        showOverlay(true);
+        title.textContent = 'Court found';
+        hint.textContent = d.visible < 0.6
+          ? 'Only part of the court is in view. That works, but stepping back or using a wider lens will track more.'
+          : 'Check the outline sits on your court, then start. Drag a dot if it needs adjusting.';
+      } else if (++misses >= 4) {
+        if (!scores.has(id)) scores.set(id, 0);
+        if (app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
+        else if (misses >= 8 && !found) {
+          title.textContent = "Can't see court lines yet";
+          hint.textContent = 'Move the camera so the nearest court lines are clearly visible, or place the court by hand.';
+        }
+      }
+      refreshStart();
+    }
+    setTimeout(tick, 600);
+  };
+
+  autoBtn.addEventListener('click', () => {
+    if (manual) {
+      setAuto();
+    } else {
+      if (!found) setCorners(DEFAULT_CORNERS);
+      setManual();
+    }
+  });
+
+  if (app.source === 'camera') {
+    void listCameras().then((list) => {
+      cameras = list;
+      camBtn.hidden = list.length < 2;
+    });
+    camBtn.addEventListener('click', async () => {
+      if (scanning || cameras.length < 2) return;
+      const i = cameras.findIndex((c) => c.deviceId === currentCameraId(app.stream));
+      camBtn.disabled = true;
+      try {
+        await switchTo(cameras[(i + 1) % cameras.length].deviceId);
+        // The user chose this lens: stop second-guessing it.
+        cameras.forEach((c) => scores.set(c.deviceId, scores.get(c.deviceId) ?? 0));
+      } catch {
+        hint.textContent = 'That camera could not be opened.';
+      }
+      camBtn.disabled = false;
+    });
+  } else {
+    // Show a still from the start of the clip to find the court in.
     app.video.pause();
     const still = () => { app.video.currentTime = 0.05; };
     if (app.video.readyState >= 1) still();
     else app.video.addEventListener('loadedmetadata', still, { once: true });
   }
 
-  let left = false;
   const leave = () => { left = true; stage.dispose(); };
 
   warmEngine(app.setup).then(
-    () => { if (!left) { status.textContent = ''; startBtn.disabled = false; } },
-    (e: Error) => { if (!left) status.textContent = `Tracking failed to load: ${e.message}`; },
+    () => { engineReady = true; if (!left) refreshStart(); },
+    (e: Error) => { if (!left) hint.textContent = `Tracking failed to load: ${e.message}`; },
   );
 
   startBtn.addEventListener('click', () => {
     if (!courtHomography(app.corners)) return;
     saveCorners(app.corners);
+    rememberCamera(currentCameraId(app.stream));
     leave();
     app.go('live');
   });
@@ -88,16 +245,16 @@ export function calibrateScreen(app: App) {
     h('div', { class: 'screen' },
       h('div', { class: 'bar' },
         h('button', { type: 'button', onclick: () => { leave(); app.releaseMedia(); app.go('setup'); } }, 'Back'),
-        h('div', { class: 'bar-text' },
-          h('strong', {}, 'Mark the court'),
-          h('span', { class: 'hint' }, 'Drag the four dots onto the outer corners. The red line should sit along the bottom of the net.'),
-        ),
-        h('button', { type: 'button', onclick: () => { app.corners = DEFAULT_CORNERS.map((c) => ({ ...c })); leave(); calibrateScreen(app); } }, 'Reset'),
-        status,
+        h('div', { class: 'bar-text', 'aria-live': 'polite' }, title, hint),
+        camBtn,
+        autoBtn,
         startBtn,
       ),
       stage.el,
     ),
   );
   stage.fit();
+  setCorners(app.corners);
+  showOverlay(false);
+  setTimeout(tick, 400);
 }

@@ -1,7 +1,12 @@
-import { HEAT_COLS, HEAT_ROWS, type SavedSession, type TechniqueRow } from '@xdab/shared';
-import { STROKE_LABEL, STROKE_ORDER } from '@xdab/shared';
+import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { cachedUser, deleteRemote } from '../api';
+import { loadSessions, removeSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
+import { notesPanel } from './notes';
+
+/** Either a session, or a session plus where "Back" should lead. */
+export type SummaryInput = SavedSession | { session: SavedSession; back: () => void };
 
 function heatmap(heat: number[]): HTMLCanvasElement {
   const cell = 14;
@@ -23,8 +28,14 @@ function heatmap(heat: number[]): HTMLCanvasElement {
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-export function summaryScreen(app: App, saved: SavedSession) {
+export function summaryScreen(app: App, input: SummaryInput) {
+  const saved = 'session' in input ? input.session : input;
+  const back = 'session' in input ? input.back : () => app.go('setup');
   const { summary: sm, setup } = saved;
+  const me = cachedUser();
+  // Someone else's session: we are looking at it as that player's coach.
+  const asCoach = Boolean(saved.owner && me && saved.owner.id !== me.id);
+  const isLocal = loadSessions().some((s) => s.id === saved.id);
   const n = setup.format === 'singles' ? 1 : 2;
   const usKeys = Array.from({ length: n }, (_, i) => `us${i + 1}`);
   const name = (key: string) => {
@@ -61,6 +72,8 @@ export function summaryScreen(app: App, saved: SavedSession) {
 
   const types = STROKE_ORDER.filter((t) => sm.strokes.us[t] || sm.strokes.them[t]);
   const shots = sm.rallies.map((r) => r.shots);
+  const log = saved.log ?? [];
+  const error = h('p', { class: 'error', role: 'alert' });
 
   const exportJson = () => {
     const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' })), download: `xdab-session-${saved.id}.json` });
@@ -68,10 +81,21 @@ export function summaryScreen(app: App, saved: SavedSession) {
     URL.revokeObjectURL(a.href);
   };
 
+  const remove = async () => {
+    if (!confirm('Delete this session and its notes? This cannot be undone.')) return;
+    const local = loadSessions().find((s) => s.id === saved.id);
+    if (!local || local.synced) {
+      const r = await deleteRemote(saved.id);
+      if (!r.ok && r.status !== 404) return void (error.textContent = r.error);
+    }
+    removeSession(saved.id);
+    back();
+  };
+
   app.root.replaceChildren(
     h('main', { class: 'page' },
       h('header', { class: 'brand' },
-        h('h1', {}, 'Session summary'),
+        h('h1', {}, asCoach ? `${saved.owner!.name}: session` : 'Session summary'),
         h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.format} · ${fmtTime(sm.duration)}`),
         scoreLine && h('p', { class: 'final-score' }, `Score: ${scoreLine}`),
       ),
@@ -83,6 +107,7 @@ export function summaryScreen(app: App, saved: SavedSession) {
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
+      notesPanel({ sessionId: saved.id, own: isLocal }, asCoach),
       ...usKeys.map((k) => {
         const st = sm.players[k];
         const rt = st ? avg(st.reactions) : null;
@@ -103,13 +128,36 @@ export function summaryScreen(app: App, saved: SavedSession) {
         h('h2', {}, 'Strokes'),
         types.length
           ? h('table', { class: 'strokes' },
-              h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Stroke'), h('th', { scope: 'col', class: 'num' }, 'You'), h('th', { scope: 'col', class: 'num' }, 'Opponents'))),
+              h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Stroke'), h('th', { scope: 'col', class: 'num' }, asCoach ? 'Player' : 'You'), h('th', { scope: 'col', class: 'num' }, 'Opponents'))),
               h('tbody', {},
                 types.map((t) => h('tr', {}, h('th', { scope: 'row' }, STROKE_LABEL[t]), h('td', { class: 'num' }, sm.strokes.us[t] ?? 0), h('td', { class: 'num' }, sm.strokes.them[t] ?? 0))),
                 h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), h('td', { class: 'num' }, sm.strokeTotal.us), h('td', { class: 'num' }, sm.strokeTotal.them)),
               ),
             )
           : h('p', { class: 'hint' }, 'No strokes were detected.'),
+        log.length
+          ? h('details', {},
+              h('summary', {}, `Stroke by stroke (${log.length})`),
+              h('div', { class: 'scroll' },
+                h('table', { class: 'log' },
+                  h('thead', {}, h('tr', {}, ...['Time', 'Rally', 'Who', 'Stroke', 'Zone', 'm/s', 'To fix'].map((c) => h('th', { scope: 'col' }, c)))),
+                  h('tbody', {},
+                    log.map((e) =>
+                      h('tr', { class: e.p.startsWith('us') ? '' : 'opp' },
+                        h('td', { class: 'num' }, fmtTime(e.t)),
+                        h('td', { class: 'num' }, e.r),
+                        h('td', {}, name(e.p)),
+                        h('td', {}, `${e.type.startsWith('serve') ? '' : e.side === 'b' ? 'BH ' : 'FH '}${STROKE_LABEL[e.type as StrokeType] ?? e.type}`),
+                        h('td', {}, e.zone),
+                        h('td', { class: 'num' }, e.v.toFixed(1)),
+                        h('td', { class: 'bad' }, (e.bad ?? []).map((r) => ALL_RULE_LABELS[r] ?? r).join(', ')),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
       ),
       h('section', { class: 'card' },
         h('h2', {}, 'Rallies'),
@@ -121,9 +169,11 @@ export function summaryScreen(app: App, saved: SavedSession) {
             )
           : h('p', { class: 'hint' }, 'No rallies were recorded.'),
       ),
+      error,
       h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'primary', onclick: () => app.go('setup') }, 'New session'),
+        h('button', { type: 'button', class: 'primary', onclick: back }, asCoach ? 'Back to sessions' : 'Done'),
         h('button', { type: 'button', onclick: exportJson }, 'Export data'),
+        !asCoach && h('button', { type: 'button', class: 'danger', onclick: () => void remove() }, 'Delete session'),
       ),
     ),
   );

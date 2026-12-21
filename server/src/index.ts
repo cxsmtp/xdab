@@ -1,115 +1,392 @@
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { SavedSession, SessionListItem } from '@xdab/shared';
+import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
+import { openDb } from './db.js';
+import { mailConfigured, sendCode } from './mail.js';
 
 /**
- * XDab server: serves the built phone app and keeps every finished session so
- * the history outlives any one phone. One process, no dependencies.
+ * XDab server: serves the built phone app and keeps accounts, sessions and
+ * coach notes. One Node process with no npm dependencies.
  *
- * Storage is one JSON file per session behind the small `store` object below;
- * swapping it for a database later only means replacing those three functions.
- * There are no user accounts yet: anyone who can reach the server can read and
- * add sessions.
+ * Who can see what:
+ *   - a session belongs to the player who recorded it;
+ *   - the coach that player has chosen can read it and add notes to it;
+ *   - nobody else can.
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = resolve(process.env.DATA_DIR ?? join(here, '../data'));
 const CLIENT_DIR = resolve(process.env.CLIENT_DIR ?? join(here, '../../client/dist'));
-const SESSIONS = join(DATA_DIR, 'sessions');
-const MAX_BODY = 2 * 1024 * 1024;
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const AUDIO_DIR = join(DATA_DIR, 'audio');
+/** Development only: return the sign-in code in the API response instead of relying on email. */
+const DEV_CODES = process.env.DEV_SHOW_CODE === '1' && !mailConfigured;
 
-const store = {
-  async put(s: SavedSession): Promise<void> {
-    await mkdir(SESSIONS, { recursive: true });
-    const file = join(SESSIONS, `${s.id}.json`);
-    // Write then rename, so a crash can never leave a half-written session.
-    await writeFile(`${file}.tmp`, JSON.stringify(s));
-    await rename(`${file}.tmp`, file);
-  },
-  async get(id: string): Promise<SavedSession | null> {
-    try {
-      return JSON.parse(await readFile(join(SESSIONS, `${id}.json`), 'utf8')) as SavedSession;
-    } catch {
-      return null;
-    }
-  },
-  async list(): Promise<SessionListItem[]> {
-    let names: string[] = [];
-    try {
-      names = (await readdir(SESSIONS)).filter((n) => n.endsWith('.json'));
-    } catch {
-      return [];
-    }
-    const all = await Promise.all(names.map((n) => store.get(n.slice(0, -5))));
-    return all
-      .filter((s): s is SavedSession => s !== null)
-      .map((s) => ({
-        id: s.id, date: s.date, mode: s.setup.mode, format: s.setup.format,
-        duration: s.summary.duration, strokes: s.summary.strokeTotal.us,
-      }))
-      .sort((a, b) => b.date.localeCompare(a.date));
-  },
-};
+const MAX_JSON = 2 * 1024 * 1024;
+const MAX_AUDIO = 12 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const db = openDb(DATA_DIR);
 
-/** Minimal shape check; returns a reason when the body is not a session. */
-function invalid(body: unknown, id: string): string | null {
-  if (!isObject(body)) return 'body must be a JSON object';
-  if (body.id !== id) return 'id in the body must match the URL';
-  if (typeof body.date !== 'string' || Number.isNaN(Date.parse(body.date))) return 'date must be an ISO date string';
-  const { setup, summary } = body;
-  if (!isObject(setup) || !['practice', 'match'].includes(setup.mode as string) || !['singles', 'doubles'].includes(setup.format as string)) return 'setup is missing or invalid';
-  if (!isObject(summary) || typeof summary.duration !== 'number' || !isObject(summary.strokeTotal) || typeof summary.strokeTotal.us !== 'number') return 'summary is missing or invalid';
-  return null;
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
 }
+function fail(status: number, message: string): never {
+  throw new HttpError(status, message);
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+type Row = Record<string, unknown>;
+const get = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as Row | undefined;
+const all = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).all(...args) as Row[];
+const run = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).run(...args);
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: IncomingMessage): Promise<unknown> {
+async function readRaw(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw Object.assign(new Error('body too large'), { status: 413 });
+    if (size > limit) fail(413, 'body too large');
     chunks.push(chunk as Buffer);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readRaw(req, MAX_JSON);
+  let body: unknown;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(raw.toString('utf8'));
   } catch {
-    throw Object.assign(new Error('body is not valid JSON'), { status: 400 });
+    fail(400, 'body is not valid JSON');
   }
+  if (!isObject(body)) fail(400, 'body must be a JSON object');
+  return body as Record<string, unknown>;
 }
 
-async function api(req: IncomingMessage, res: ServerResponse, path: string) {
-  if (path === 'health' && req.method === 'GET') return json(res, 200, { ok: true });
-  if (path === 'sessions' && req.method === 'GET') return json(res, 200, await store.list());
-
-  const m = /^sessions\/([^/]+)$/.exec(path);
-  if (m) {
-    const id = m[1];
-    if (!ID.test(id)) return json(res, 400, { error: 'invalid session id' });
-    if (req.method === 'GET') {
-      const s = await store.get(id);
-      return s ? json(res, 200, s) : json(res, 404, { error: 'session not found' });
-    }
-    if (req.method === 'PUT') {
-      const body = await readBody(req);
-      const reason = invalid(body, id);
-      if (reason) return json(res, 400, { error: reason });
-      await store.put(body as SavedSession);
-      return json(res, 200, { id });
-    }
-  }
-  json(res, 404, { error: 'not found' });
+/** Fixed-window limiter kept in memory; enough to stop casual abuse of the email sender. */
+const hits = new Map<string, { n: number; reset: number }>();
+function limit(key: string, max: number, windowMs: number) {
+  const now = Date.now();
+  const h = hits.get(key);
+  if (!h || now > h.reset) hits.set(key, { n: 1, reset: now + windowMs });
+  else if (++h.n > max) fail(429, 'too many requests, please wait a few minutes');
+  if (hits.size > 5000) for (const [k, v] of hits) if (now > v.reset) hits.delete(k);
 }
+const clientIp = (req: IncomingMessage) =>
+  String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+
+// ---- users -----------------------------------------------------------------
+
+function toUser(u: Row): User {
+  const coach = u.coach_id ? get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.coach_id as string) : undefined;
+  return {
+    id: u.id as string,
+    email: u.email as string,
+    name: u.name as string,
+    isCoach: u.is_coach === 1,
+    coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
+  };
+}
+
+function auth(req: IncomingMessage): Row {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '');
+  const user = m && get('SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?', sha(m[1]));
+  if (!user) fail(401, 'sign in required');
+  return user as Row;
+}
+
+/** The session row if this user may read it (its owner, or the owner's coach). */
+function readableSession(user: Row, id: string): Row {
+  if (!UUID.test(id)) fail(400, 'invalid session id');
+  const s = get(
+    `SELECT s.*, o.name AS owner_name, o.coach_id AS owner_coach
+       FROM sessions s JOIN users o ON o.id = s.user_id WHERE s.id = ?`, id);
+  if (!s || (s.user_id !== user.id && !(s.owner_coach === user.id && user.is_coach === 1))) fail(404, 'session not found');
+  return s as Row;
+}
+
+const listItem = (s: Row): SessionListItem => ({
+  id: s.id as string, date: s.date as string, mode: s.mode as SessionListItem['mode'],
+  format: s.format as SessionListItem['format'], duration: s.duration as number, strokes: s.strokes as number,
+});
+
+function toNote(n: Row): Note {
+  return {
+    id: n.id as string, sessionId: n.session_id as string, kind: n.kind as Note['kind'], role: n.role as Note['role'],
+    text: n.text as string, duration: n.duration as number, createdAt: n.created_at as string,
+    author: { id: n.author_id as string, name: n.author_name as string }, hasAudio: n.mime !== null,
+  };
+}
+
+// ---- API -------------------------------------------------------------------
+
+type Handler = (req: IncomingMessage, res: ServerResponse, params: string[], url: URL) => Promise<unknown> | unknown;
+const routes: { method: string; path: RegExp; handler: Handler }[] = [];
+const route = (method: string, path: string, handler: Handler) =>
+  routes.push({ method, path: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler });
+
+route('GET', 'health', () => ({ ok: true, mail: mailConfigured }));
+
+route('POST', 'auth/request', async (req) => {
+  const body = await readJson(req);
+  const email = String(body.email ?? '').trim().toLowerCase();
+  if (email.length > 254 || !EMAIL.test(email)) fail(400, 'enter a valid email address');
+  if (!mailConfigured && !DEV_CODES) fail(503, 'email sending is not set up on this server yet');
+  limit(`ip:${clientIp(req)}`, 12, 10 * 60_000);
+
+  const now = Date.now();
+  const prev = get('SELECT * FROM otps WHERE email = ?', email);
+  if (prev && now - (prev.sent_at as number) < 45_000) fail(429, 'a code was just sent, please wait a moment before asking again');
+  const sameWindow = prev && now - (prev.window_at as number) < 60 * 60_000;
+  if (sameWindow && (prev.sent_count as number) >= 6) fail(429, 'too many codes requested for this address, try again in an hour');
+
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  run(
+    `INSERT INTO otps (email, code_hash, expires_at, attempts, sent_at, sent_count, window_at) VALUES (?, ?, ?, 0, ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0,
+       sent_at = excluded.sent_at, sent_count = excluded.sent_count, window_at = excluded.window_at`,
+    email, sha(`${email}:${code}`), now + 10 * 60_000, now, sameWindow ? (prev.sent_count as number) + 1 : 1,
+    sameWindow ? (prev.window_at as number) : now);
+  try {
+    await sendCode(email, code);
+  } catch (e) {
+    console.error('sending sign-in code failed:', (e as Error).message);
+    fail(502, 'could not send the email, please try again');
+  }
+  return DEV_CODES ? { ok: true, devCode: code } : { ok: true };
+});
+
+route('POST', 'auth/verify', async (req) => {
+  const body = await readJson(req);
+  const email = String(body.email ?? '').trim().toLowerCase();
+  const code = String(body.code ?? '').trim();
+  limit(`verify:${clientIp(req)}`, 30, 10 * 60_000);
+  const otp = get('SELECT * FROM otps WHERE email = ?', email);
+  if (!otp || Date.now() > (otp.expires_at as number) || (otp.attempts as number) >= 5) fail(400, 'that code has expired, ask for a new one');
+  const given = Buffer.from(sha(`${email}:${code}`)), want = Buffer.from(otp!.code_hash as string);
+  if (!timingSafeEqual(given, want)) {
+    run('UPDATE otps SET attempts = attempts + 1 WHERE email = ?', email);
+    fail(400, 'that code is not correct');
+  }
+  run('DELETE FROM otps WHERE email = ?', email);
+
+  let user = get('SELECT * FROM users WHERE email = ?', email);
+  const isNew = !user;
+  if (!user) {
+    run('INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)', randomUUID(), email, new Date().toISOString());
+    user = get('SELECT * FROM users WHERE email = ?', email)!;
+  }
+  const token = randomBytes(32).toString('hex');
+  run('INSERT INTO tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)', sha(token), user.id as string, new Date().toISOString());
+  return { token, user: toUser(user), isNew };
+});
+
+route('POST', 'auth/logout', (req) => {
+  auth(req);
+  run('DELETE FROM tokens WHERE token_hash = ?', sha((req.headers.authorization ?? '').slice(7)));
+  return { ok: true };
+});
+
+route('GET', 'me', (req) => toUser(auth(req)));
+
+route('PATCH', 'me', async (req) => {
+  const user = auth(req);
+  const body = await readJson(req);
+  if ('name' in body) {
+    const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
+    if (!name || name.length > 60) fail(400, 'name must be 1 to 60 characters');
+    run('UPDATE users SET name = ? WHERE id = ?', name, user.id as string);
+  }
+  if ('isCoach' in body) {
+    run('UPDATE users SET is_coach = ? WHERE id = ?', body.isCoach ? 1 : 0, user.id as string);
+    // Someone who stops coaching no longer has players.
+    if (!body.isCoach) run('UPDATE users SET coach_id = NULL WHERE coach_id = ?', user.id as string);
+  }
+  if ('coachId' in body) {
+    const coachId = body.coachId === null ? null : String(body.coachId);
+    if (coachId !== null) {
+      if (coachId === user.id) fail(400, 'you cannot be your own coach');
+      if (!get('SELECT id FROM users WHERE id = ? AND is_coach = 1', coachId)) fail(404, 'coach not found');
+    }
+    run('UPDATE users SET coach_id = ? WHERE id = ?', coachId, user.id as string);
+  }
+  return toUser(get('SELECT * FROM users WHERE id = ?', user.id as string)!);
+});
+
+/** Coaches anyone signed in can choose from. Emails are never listed. */
+route('GET', 'coaches', (req, _res, _p, url): CoachListItem[] => {
+  const user = auth(req);
+  const q = `%${(url.searchParams.get('q') ?? '').trim().toLowerCase().replace(/[%_]/g, '')}%`;
+  return all(
+    "SELECT id, name FROM users WHERE is_coach = 1 AND name != '' AND id != ? AND lower(name) LIKE ? ORDER BY name LIMIT 50",
+    user.id as string, q,
+  ).map((c) => ({ id: c.id as string, name: c.name as string }));
+});
+
+/** The players who have chosen the caller as their coach. */
+route('GET', 'players', (req): PlayerListItem[] => {
+  const user = auth(req);
+  if (user.is_coach !== 1) fail(403, 'only coaches have players');
+  return all(
+    `SELECT u.id, u.name, u.email, COUNT(s.id) AS sessions, MAX(s.date) AS last
+       FROM users u LEFT JOIN sessions s ON s.user_id = u.id WHERE u.coach_id = ? GROUP BY u.id ORDER BY last DESC`,
+    user.id as string,
+  ).map((p) => ({
+    id: p.id as string, name: (p.name as string) || (p.email as string).split('@')[0],
+    sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null,
+  }));
+});
+
+route('GET', 'sessions', (req, _res, _p, url): SessionListItem[] => {
+  const user = auth(req);
+  const player = url.searchParams.get('player');
+  let owner = user.id as string;
+  if (player && player !== owner) {
+    if (!get('SELECT id FROM users WHERE id = ? AND coach_id = ?', player, owner) || user.is_coach !== 1) fail(404, 'player not found');
+    owner = player;
+  }
+  return all('SELECT id, date, mode, format, duration, strokes FROM sessions WHERE user_id = ? ORDER BY date DESC LIMIT 500', owner).map(listItem);
+});
+
+route('GET', 'sessions/:id', (req, _res, [id]): SavedSession => {
+  const s = readableSession(auth(req), id);
+  return { ...(JSON.parse(s.data as string) as SavedSession), owner: { id: s.user_id as string, name: s.owner_name as string } };
+});
+
+route('PUT', 'sessions/:id', async (req, _res, [id]) => {
+  const user = auth(req);
+  if (!UUID.test(id)) fail(400, 'invalid session id');
+  const body = await readJson(req);
+  if (body.id !== id) fail(400, 'id in the body must match the URL');
+  if (typeof body.date !== 'string' || Number.isNaN(Date.parse(body.date))) fail(400, 'date must be an ISO date string');
+  const { setup, summary } = body;
+  if (!isObject(setup) || !['practice', 'match'].includes(setup.mode as string) || !['singles', 'doubles'].includes(setup.format as string)) fail(400, 'setup is missing or invalid');
+  if (!isObject(summary) || typeof summary.duration !== 'number' || !isObject(summary.strokeTotal) || typeof summary.strokeTotal.us !== 'number') fail(400, 'summary is missing or invalid');
+  const existing = get('SELECT user_id FROM sessions WHERE id = ?', id);
+  if (existing && existing.user_id !== user.id) fail(403, 'this session belongs to another account');
+  delete body.owner;
+  const sm = summary as { duration: number; strokeTotal: { us: number } };
+  const st = setup as { mode: string; format: string };
+  run(
+    `INSERT INTO sessions (id, user_id, date, mode, format, duration, strokes, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET date = excluded.date, mode = excluded.mode, format = excluded.format,
+       duration = excluded.duration, strokes = excluded.strokes, data = excluded.data`,
+    id, user.id as string, body.date as string, st.mode, st.format, sm.duration, Math.round(sm.strokeTotal.us), JSON.stringify(body));
+  return { id };
+});
+
+route('DELETE', 'sessions/:id', async (req, _res, [id]) => {
+  const user = auth(req);
+  const s = readableSession(user, id);
+  if (s.user_id !== user.id) fail(403, 'only the player can delete a session');
+  const notes = all('SELECT id FROM notes WHERE session_id = ?', id);
+  run('DELETE FROM sessions WHERE id = ?', id);
+  await Promise.all(notes.map((n) => rm(join(AUDIO_DIR, n.id as string), { force: true })));
+  return { ok: true };
+});
+
+const NOTE_SELECT = 'SELECT n.*, a.name AS author_name FROM notes n JOIN users a ON a.id = n.author_id';
+
+route('GET', 'sessions/:id/notes', (req, _res, [id]): Note[] => {
+  readableSession(auth(req), id);
+  return all(`${NOTE_SELECT} WHERE n.session_id = ? ORDER BY n.created_at`, id).map(toNote);
+});
+
+/** Create or update a note. The id comes from the phone so a retried upload never duplicates it. */
+route('PUT', 'sessions/:id/notes/:noteId', async (req, _res, [id, noteId]) => {
+  const user = auth(req);
+  const s = readableSession(user, id);
+  if (!UUID.test(noteId)) fail(400, 'invalid note id');
+  const body = await readJson(req);
+  const kind = body.kind === 'audio' ? 'audio' : 'text';
+  const text = String(body.text ?? '').trim().slice(0, 4000);
+  if (kind === 'text' && !text) fail(400, 'a text note cannot be empty');
+  // A coach always speaks as the coach; a player may log what their coach said in person.
+  const role = s.user_id === user.id ? (body.role === 'coach' ? 'coach' : 'player') : 'coach';
+  const duration = Math.max(0, Math.min(3600, Number(body.duration) || 0));
+  const createdAt = typeof body.createdAt === 'string' && !Number.isNaN(Date.parse(body.createdAt)) ? body.createdAt : new Date().toISOString();
+  const existing = get('SELECT author_id, session_id FROM notes WHERE id = ?', noteId);
+  if (existing && (existing.author_id !== user.id || existing.session_id !== id)) fail(403, 'this note belongs to someone else');
+  run(
+    `INSERT INTO notes (id, session_id, author_id, kind, role, text, duration, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET text = excluded.text, role = excluded.role, duration = excluded.duration`,
+    noteId, id, user.id as string, kind, role, text, duration, createdAt);
+  return toNote(get(`${NOTE_SELECT} WHERE n.id = ?`, noteId)!);
+});
+
+function noteFor(user: Row, noteId: string): Row {
+  if (!UUID.test(noteId)) fail(400, 'invalid note id');
+  const n = get('SELECT * FROM notes WHERE id = ?', noteId);
+  if (!n) fail(404, 'note not found');
+  readableSession(user, n!.session_id as string);
+  return n as Row;
+}
+
+route('PUT', 'notes/:noteId/audio', async (req, _res, [noteId]) => {
+  const user = auth(req);
+  const n = noteFor(user, noteId);
+  if (n.author_id !== user.id) fail(403, 'only the author can attach the recording');
+  const mime = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (!AUDIO_TYPES.includes(mime)) fail(415, 'unsupported audio type');
+  const data = await readRaw(req, MAX_AUDIO);
+  if (!data.length) fail(400, 'empty recording');
+  await mkdir(AUDIO_DIR, { recursive: true });
+  await writeFile(join(AUDIO_DIR, noteId), data);
+  run('UPDATE notes SET mime = ? WHERE id = ?', mime, noteId);
+  return { ok: true };
+});
+
+route('GET', 'notes/:noteId/audio', async (req, res, [noteId]) => {
+  const n = noteFor(auth(req), noteId);
+  const file = join(AUDIO_DIR, noteId);
+  const info = n.mime ? await stat(file).catch(() => null) : null;
+  if (!info) fail(404, 'recording not uploaded yet');
+  res.writeHead(200, {
+    'content-type': n.mime as string, 'content-length': info!.size,
+    'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff',
+  });
+  createReadStream(file).pipe(res);
+  return res;
+});
+
+route('DELETE', 'notes/:noteId', async (req, _res, [noteId]) => {
+  const user = auth(req);
+  const n = noteFor(user, noteId);
+  if (n.author_id !== user.id) fail(403, 'only the author can delete a note');
+  run('DELETE FROM notes WHERE id = ?', noteId);
+  await rm(join(AUDIO_DIR, noteId), { force: true });
+  return { ok: true };
+});
+
+async function api(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
+  for (const r of routes) {
+    if (r.method !== req.method) continue;
+    const m = r.path.exec(path);
+    if (!m) continue;
+    const out = await r.handler(req, res, m.slice(1), url);
+    if (out !== res) json(res, 200, out);
+    return;
+  }
+  fail(404, 'not found');
+}
+
+// ---- static app --------------------------------------------------------------
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -119,39 +396,41 @@ const MIME: Record<string, string> = {
 
 async function serveStatic(res: ServerResponse, path: string, method: string) {
   let file = normalize(join(CLIENT_DIR, path));
-  if (file !== CLIENT_DIR && !file.startsWith(CLIENT_DIR + sep)) return json(res, 403, { error: 'forbidden' });
+  if (file !== CLIENT_DIR && !file.startsWith(CLIENT_DIR + sep)) fail(403, 'forbidden');
   const info = await stat(file).catch(() => null);
   if (!info || info.isDirectory()) file = join(CLIENT_DIR, 'index.html');
   const final = await stat(file).catch(() => null);
-  if (!final) return json(res, 503, { error: 'the app has not been built yet: run npm run build' });
+  if (!final) fail(503, 'the app has not been built yet: run npm run build');
   const hashed = file.includes(`${sep}assets${sep}`);
   res.writeHead(200, {
     'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-    'content-length': final.size,
+    'content-length': final!.size,
     'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
-  if (method === 'HEAD') return res.end();
+  if (method === 'HEAD') return void res.end();
   createReadStream(file).pipe(res);
 }
 
 const server = createServer((req, res) => {
-  const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+  const url = new URL(req.url ?? '/', 'http://localhost');
   let path: string;
   try {
-    path = decodeURIComponent(pathname);
+    path = decodeURIComponent(url.pathname);
   } catch {
     return json(res, 400, { error: 'bad path' });
   }
-  const run = path.startsWith('/api/')
-    ? api(req, res, path.slice(5))
+  const work = path.startsWith('/api/')
+    ? api(req, res, path.slice(5), url)
     : req.method === 'GET' || req.method === 'HEAD'
       ? serveStatic(res, path, req.method)
-      : Promise.resolve(json(res, 405, { error: 'method not allowed' }));
-  run.catch((e: Error & { status?: number }) => {
-    if (!e.status) console.error(e);
-    if (!res.headersSent) json(res, e.status ?? 500, { error: e.status ? e.message : 'internal error' });
+      : Promise.reject(new HttpError(405, 'method not allowed'));
+  work.catch((e: Error) => {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) json(res, status, { error: status === 500 ? 'internal error' : e.message });
     else res.destroy();
   });
 });
 
-server.listen(PORT, () => console.log(`XDab server listening on http://localhost:${PORT} (data in ${DATA_DIR})`));
+server.listen(PORT, () =>
+  console.log(`XDab server on http://localhost:${PORT} (data in ${DATA_DIR}, email ${mailConfigured ? 'on' : 'off'})`));

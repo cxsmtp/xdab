@@ -1,5 +1,6 @@
 import { toListItem, type SessionListItem } from '@xdab/shared';
-import { getRemote, listRemote } from '../api';
+import { cachedUser, getRemote, listRemote } from '../api';
+import { openCamera } from '../camera';
 import { loadSessions, saveSetup } from '../storage';
 import type { Handedness } from '@xdab/shared';
 import type { App } from './app';
@@ -7,6 +8,7 @@ import { fmtTime, h, segmented } from './dom';
 
 export function setupScreen(app: App) {
   const s = app.setup;
+  const user = cachedUser();
   const error = h('p', { class: 'error', role: 'alert' });
   const players = h('div', { class: 'players' });
 
@@ -51,10 +53,7 @@ export function setupScreen(app: App) {
       } else {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot open the camera. Open the app over HTTPS in Safari or Chrome.');
         app.source = 'camera';
-        app.stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
-        });
+        app.stream = await openCamera();
         app.video.removeAttribute('src');
         app.video.srcObject = app.stream;
         await app.video.play();
@@ -83,13 +82,15 @@ export function setupScreen(app: App) {
     if (!items.length) return;
     const local = loadSessions();
     const open = async (id: string) => {
-      const s = local.find((x) => x.id === id) ?? (await getRemote(id));
-      if (s) app.go('summary', s);
-      else error.textContent = 'Could not load that session. Check your connection.';
+      const found = local.find((x) => x.id === id);
+      if (found) return app.go('summary', found);
+      const r = await getRemote(id);
+      if (r.ok) app.go('summary', r.data);
+      else error.textContent = r.error;
     };
     history.hidden = false;
     history.replaceChildren(
-      h('h2', {}, 'Past sessions', h('span', { class: 'hint' }, fromServer ? ' synced with the server' : ' on this phone')),
+      h('h2', {}, 'Past sessions', h('span', { class: 'hint' }, fromServer ? ' in your account' : cachedUser() ? ' on this phone' : ' on this phone only: sign in to keep them')),
       h('ul', { class: 'history' },
         items.map((x) =>
           h('li', {},
@@ -104,8 +105,9 @@ export function setupScreen(app: App) {
   };
   const localItems = loadSessions().map(toListItem);
   renderHistory(localItems, false);
-  void listRemote().then((remote) => {
-    if (!remote || !history.isConnected) return;
+  if (cachedUser()) void listRemote().then((r) => {
+    if (!r.ok || !history.isConnected) return;
+    const remote = r.data;
     const seen = new Set(remote.map((x) => x.id));
     const merged = [...remote, ...localItems.filter((x) => !seen.has(x.id))].sort((p, q) => q.date.localeCompare(p.date));
     renderHistory(merged, true);
@@ -113,7 +115,11 @@ export function setupScreen(app: App) {
 
   app.root.replaceChildren(
     h('main', { class: 'page' },
-      h('header', { class: 'brand' }, h('h1', {}, 'XDab'), h('p', {}, 'Badminton stroke and movement coach')),
+      h('header', { class: 'brand row' },
+        h('div', { class: 'grow' }, h('h1', {}, 'XDab'), h('p', {}, 'Badminton stroke and movement coach')),
+        user?.isCoach && h('button', { type: 'button', onclick: () => app.go('coach') }, 'My players'),
+        h('button', { type: 'button', onclick: () => app.go('account') }, user ? user.name || 'Profile' : 'Sign in'),
+      ),
       h('section', { class: 'card' },
         h('h2', {}, 'Session'),
         segmented([{ value: 'practice', label: 'Practice' }, { value: 'match', label: 'Match' }], s.mode, (v) => (s.mode = v)),

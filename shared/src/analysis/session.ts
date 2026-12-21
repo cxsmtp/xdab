@@ -1,5 +1,6 @@
 import { CFG } from '../config';
 import { COURT_L, COURT_W, dist, NET_Y } from '../geometry';
+import type { StrokeLogEntry } from '../saved';
 import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEvent, StrokeType, Team, TrackedPose } from '../types';
 import { arm, heightAboveShoulders, inRange, kneeAngles, PlayerAnalyzer, type Sample } from './playerAnalyzer';
 import { ALL_RULE_LABELS, evaluateStroke, MOVEMENT_RULES } from './rules';
@@ -66,6 +67,8 @@ export class Session {
   private lastT = 0;
   private startT: number | null = null;
   private nextId = 1;
+  private strokeRally = new Map<number, number>();
+  private keyAtStroke = new Map<number, PlayerKey>();
 
   onStroke: (s: StrokeEvent) => void = () => {};
   onMovement: (f: FeedbackRecord) => void = () => {};
@@ -169,7 +172,9 @@ export class Session {
     this.rally.end = ev.t;
     this.lastStrokeT = Math.max(this.lastT, ev.t);
     this.strokes.push(ev);
+    this.strokeRally.set(ev.id, this.rally.index);
     const key = this.keyOf(ev.slot);
+    this.keyAtStroke.set(ev.id, key);
     for (const f of ev.feedback) this.feedback.push({ ...f, player: key, t: ev.t, rally: this.rally.index });
     this.onStroke(ev);
 
@@ -260,6 +265,22 @@ export class Session {
     this.endRally();
     const last = this.rallies[this.rallies.length - 1];
     if (winner && last && !last.winner) last.winner = winner;
+  }
+
+  /** Every stroke as one compact row: what is stored instead of video. */
+  strokeLog(): StrokeLogEntry[] {
+    const r1 = (n: number) => Math.round(n * 10) / 10;
+    const t0 = this.startT ?? 0;
+    return this.strokes.map((s) => {
+      const bad = s.feedback.filter((f) => !f.ok).map((f) => f.rule);
+      const ok = s.feedback.filter((f) => f.ok).map((f) => f.rule);
+      return {
+        t: r1(s.t - t0), p: this.keyAtStroke.get(s.id) ?? this.keyOf(s.slot), r: this.strokeRally.get(s.id) ?? 0,
+        type: s.type, side: s.side === 'forehand' ? 'f' : 'b', zone: s.zone, v: r1(s.peakSpeed),
+        x: r1(s.court.x), y: r1(s.court.y),
+        ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
+      };
+    });
   }
 
   summary(): SessionSummary {

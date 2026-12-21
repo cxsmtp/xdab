@@ -1,6 +1,6 @@
 import type { Pt, SessionSetup } from '@xdab/shared';
 
-export type Screen = 'setup' | 'calibrate' | 'live' | 'summary';
+export type Screen = 'setup' | 'calibrate' | 'live' | 'summary' | 'account' | 'coach';
 
 export interface App {
   root: HTMLElement;

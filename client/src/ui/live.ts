@@ -5,12 +5,13 @@ import { PoseEngine } from '../pose/engine';
 import { SKELETON } from '@xdab/shared';
 import { Tracker } from '@xdab/shared';
 import { Scoreboard } from '@xdab/shared';
-import { syncSessions } from '../api';
+import { syncAll } from '../api';
 import { saveSession } from '../storage';
 import type { Feedback, SavedSession, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '@xdab/shared';
 import { createStage, type App } from './app';
 import { projectLines } from './court';
 import { h } from './dom';
+import { addNote, recordButton } from './notes';
 
 const COLOR: Record<Team, string> = { us: '#3ddc84', them: '#ffb454' };
 
@@ -44,6 +45,8 @@ export async function liveScreen(app: App) {
   const tracker = new Tracker(H.toCourt, setup.format);
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
   const lines = projectLines(H.toImage);
+  // Fixed from the start so voice notes recorded during play attach to this session.
+  const sessionId = crypto.randomUUID();
 
   const stage = createStage(video);
   const canvas = h('canvas', { class: 'overlay' });
@@ -153,6 +156,15 @@ export async function liveScreen(app: App) {
     ? h('button', { type: 'button', onclick: () => { if (video.paused) void video.play(); else video.pause(); pauseBtn!.textContent = video.paused ? 'Resume' : 'Pause'; } }, 'Pause')
     : null;
 
+  const noteBtn = recordButton(
+    '● Coach note',
+    (recording) => {
+      void addNote({ sessionId, own: true }, 'coach', { recording });
+      notice.textContent = 'Coach note saved with this session.';
+    },
+    (msg) => (notice.textContent = msg),
+  );
+
   // ---- frame loop ----------------------------------------------------------
   const draw = (tracked: TrackedPose[]) => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -250,14 +262,15 @@ export async function liveScreen(app: App) {
     void wakeLock?.release();
     stage.dispose();
     const saved: SavedSession = {
-      id: crypto.randomUUID(),
+      id: sessionId,
       date: new Date().toISOString(),
       setup: structuredClone(setup),
       summary: session.summary(),
+      log: session.strokeLog(),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };
     saveSession(saved);
-    void syncSessions();
+    void syncAll();
     app.releaseMedia();
     app.go('summary', saved);
   }
@@ -277,6 +290,7 @@ export async function liveScreen(app: App) {
         board && undoBtn,
         h('button', { type: 'button', onclick: () => { session.swapEnds(); notice.textContent = `Ends swapped: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`; } }, 'Swap ends'),
         pauseBtn,
+        noteBtn,
         h('button', { type: 'button', class: 'danger', onclick: finish }, 'End'),
       ),
     ),

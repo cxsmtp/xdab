@@ -1,12 +1,14 @@
 import './style.css';
-import type { SavedSession, SessionSetup } from '@xdab/shared';
-import { syncSessions } from './api';
+import type { PlayerListItem, SessionSetup } from '@xdab/shared';
+import { refreshUser, syncAll } from './api';
 import { loadCorners, loadSetup } from './storage';
 import { DEFAULT_CORNERS, type App, type Screen } from './ui/app';
 import { calibrateScreen } from './ui/calibrate';
 import { liveScreen } from './ui/live';
 import { setupScreen } from './ui/setup';
-import { summaryScreen } from './ui/summary';
+import { accountScreen } from './ui/account';
+import { coachScreen } from './ui/coach';
+import { summaryScreen, type SummaryInput } from './ui/summary';
 
 const defaults: SessionSetup = {
   mode: 'practice', format: 'singles', usNames: [], themNames: [], usHands: ['auto', 'auto'], voice: true, model: 'lite',
@@ -27,7 +29,9 @@ const app: App = {
   go(screen: Screen, data?: unknown) {
     if (screen === 'setup') setupScreen(app);
     else if (screen === 'calibrate') calibrateScreen(app);
-    else if (screen === 'summary') summaryScreen(app, data as SavedSession);
+    else if (screen === 'summary') summaryScreen(app, data as SummaryInput);
+    else if (screen === 'account') accountScreen(app);
+    else if (screen === 'coach') void coachScreen(app, data as PlayerListItem | undefined);
     else
       liveScreen(app).catch((e: Error) => {
         app.releaseMedia();
@@ -48,5 +52,5 @@ const app: App = {
 
 app.go('setup');
 // Upload anything recorded while offline.
-void syncSessions();
-window.addEventListener('online', () => void syncSessions());
+void refreshUser().then(() => syncAll());
+window.addEventListener('online', () => void syncAll());

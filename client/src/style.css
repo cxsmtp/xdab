@@ -118,3 +118,27 @@ svg.overlay line.net { stroke: #ff6b6b; stroke-width: 3; }
   .notice { top: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { .point.pulse { animation: none; outline: 2px solid #fff; } }
+
+/* ---- accounts, notes, stroke log ---- */
+.brand.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.brand .grow { flex: 1 1 160px; }
+input[type='email'], input[type='text'], input[type='search'], textarea {
+  width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0e1714; color: var(--text); font: inherit;
+}
+.player-row input[type='text'] { width: auto; }
+textarea { resize: vertical; }
+form.card p { line-height: 1.45; }
+.notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.note { border-left: 3px solid var(--them); padding: 4px 0 4px 10px; display: flex; flex-direction: column; gap: 6px; }
+.note.player { border-left-color: var(--us); }
+.note-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.badge { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255, 180, 84, 0.18); color: var(--them); }
+.note.player .badge { background: rgba(61, 220, 132, 0.16); color: var(--us); }
+.note audio { width: 100%; }
+button.mini { min-height: 32px; padding: 0 10px; font-size: 0.8rem; margin-left: auto; }
+button.rec.on { background: #5a1f1b; border-color: var(--bad); color: #fff; font-weight: 700; }
+details summary { cursor: pointer; padding: 8px 0; color: var(--muted); }
+.scroll { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+table.log { font-size: 0.85rem; white-space: nowrap; }
+table.log tr.opp td { color: var(--muted); }
+table.log td.bad { color: var(--bad); white-space: normal; min-width: 140px; }

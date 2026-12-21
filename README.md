@@ -9,7 +9,11 @@ entirely on the phone: no video leaves the device and no cloud AI is involved.
 1. **Pose tracking.** An on-device pose model (MediaPipe Pose Landmarker) turns
    each video frame into body joints for every person in view. This is the only
    learned component.
-2. **Court mapping.** You drag four dots onto the court corners once. From then
+2. **Court mapping.** The app finds the nearest court's floor lines in the
+   camera picture by itself (`shared/src/vision/courtDetect.ts`, classical
+   line detection, no learned model) and, on phones with several rear lenses,
+   tries each to find the view that shows most of the court. A partly visible
+   court is fine. Corners can still be dragged by hand as a fallback. From then
    on every player's feet are mapped to real court metres, which tells the app
    who is on which side, which zone they are in, and how far they move.
 3. **Stroke detection** (`src/analysis/playerAnalyzer.ts`). A stroke is a burst
@@ -45,20 +49,39 @@ server/   serves the built app and stores every finished session, so the
 ```
 
 The phone does all the analysis and works with no connection. Each finished
-session is saved on the phone first and uploaded when the server is reachable.
+session is saved on the phone first and uploaded when the player is signed in
+and the server is reachable. No video is stored: a session is its summary plus
+one compact row per stroke (time, player, stroke, zone, speed, position, rules
+passed and failed).
 
-Server API (`server/src/index.ts`):
+### Accounts, coaches and notes
+
+- Anyone can register with an email address; a 6-digit code sent by email
+  signs them in (no passwords). The profile holds a name and an "I am a coach"
+  switch.
+- A player can choose one coach. That coach can read the player's sessions and
+  add notes to them; nobody else can. Removing the coach removes the access.
+- Notes are voice recordings or text, attached to a session. They can be
+  recorded on the player's phone during or after a session (the coach speaks
+  into it), or added by the coach from their own account. Recordings are kept
+  on the phone until they have been uploaded.
+
+Server API (`server/src/index.ts`), all under `/api`, JSON unless noted:
 
 | Request | Purpose |
 | --- | --- |
-| `GET /api/health` | liveness check |
-| `GET /api/sessions` | list of sessions, newest first |
-| `GET /api/sessions/:id` | one full session |
-| `PUT /api/sessions/:id` | store a session (safe to repeat) |
+| `POST auth/request`, `POST auth/verify`, `POST auth/logout` | sign in by emailed code |
+| `GET me`, `PATCH me` | profile: name, coach switch, chosen coach |
+| `GET coaches?q=` | coaches to choose from (names only) |
+| `GET players` | a coach's players |
+| `GET sessions[?player=]`, `GET/PUT/DELETE sessions/:id` | sessions |
+| `GET sessions/:id/notes`, `PUT sessions/:id/notes/:noteId` | notes |
+| `PUT/GET notes/:id/audio`, `DELETE notes/:id` | a note's recording (binary) |
 
-Sessions are stored as one JSON file each under `server/data/` (set `DATA_DIR`
-to move it). There are no user accounts yet: anyone who can reach the server
-can read and add sessions.
+Data is one SQLite file plus the audio files, under `server/data/` (set
+`DATA_DIR` to move it). Sign-in emails go through the Hostinger Mail API and
+need `MAIL_API_TOKEN` and `MAIL_MAILBOX_ID`; for local development set
+`DEV_SHOW_CODE=1` and the code is filled in for you.
 
 ## Running it
 
@@ -66,10 +89,10 @@ can read and add sessions.
 npm install
 npm run build   # builds the app and the server
 npm start       # serves both on http://localhost:3000 (set PORT to change)
-npm test        # rule-engine tests on synthetic swings
+npm test        # rule engine, court detection and server API tests
 ```
 
-For development run `npm run dev:server` and `npm run dev` side by side.
+For development run `DEV_SHOW_CODE=1 npm run dev:server` and `npm run dev` side by side.
 
 Phone cameras only work over HTTPS (or on localhost), so to use it at a court
 the server must be hosted behind HTTPS. "Analyse a video" runs the same

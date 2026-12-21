@@ -1,38 +1,139 @@
-import type { SavedSession, SessionListItem } from '@xdab/shared';
+import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
+import { allPendingNotes, removePendingNote, savePendingNote } from './notesStore';
 import { loadSessions, markSynced } from './storage';
 
 /**
- * Talks to the XDab server, which is served from the same origin as the app.
- * Every call is best-effort: courts often have poor signal, and the app may
- * also be hosted as plain static files with no server at all. Sessions are
- * always saved on the phone first and uploaded when the server is reachable.
+ * Client for the XDab server, which is served from the same origin as the app.
+ * Everything recorded is saved on the phone first; uploads happen when the
+ * player is signed in and the server is reachable (courts often have no signal).
  */
+const TOKEN_KEY = 'xdab.token';
+const USER_KEY = 'xdab.user';
 const url = (path: string) => new URL(`api/${path}`, document.baseURI).href;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T | null> {
+export type Result<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
+
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export function cachedUser(): User | null {
   try {
-    const res = await fetch(url(path), { ...init, signal: AbortSignal.timeout(8000) });
-    if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) return null;
-    return (await res.json()) as T;
+    return getToken() ? (JSON.parse(localStorage.getItem(USER_KEY) ?? 'null') as User | null) : null;
+  } catch {
+    return null;
+  }
+}
+function remember(token: string | null, user: User | null) {
+  if (token === null) localStorage.removeItem(TOKEN_KEY);
+  else localStorage.setItem(TOKEN_KEY, token);
+  if (user === null) localStorage.removeItem(USER_KEY);
+  else localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+async function request<T>(method: string, path: string, body?: unknown, raw?: { blob: Blob; type: string }): Promise<Result<T>> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (raw) headers['content-type'] = raw.type;
+  else if (body !== undefined) headers['content-type'] = 'application/json';
+  try {
+    const res = await fetch(url(path), {
+      method, headers, body: raw ? raw.blob : body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(raw ? 60000 : 12000),
+    });
+    const isJson = res.headers.get('content-type')?.includes('application/json');
+    if (!isJson) return { ok: false, status: res.status, error: 'The server is not available.' };
+    const data = await res.json();
+    if (!res.ok) {
+      // A token the server no longer knows means we are signed out.
+      if (res.status === 401 && token) remember(null, null);
+      return { ok: false, status: res.status, error: (data as { error?: string }).error ?? 'Request failed.' };
+    }
+    return { ok: true, data: data as T };
+  } catch {
+    return { ok: false, status: 0, error: 'No connection to the server.' };
+  }
+}
+
+// ---- account ---------------------------------------------------------------
+export const requestCode = (email: string) => request<{ ok: true; devCode?: string }>('POST', 'auth/request', { email });
+export async function verifyCode(email: string, code: string) {
+  const r = await request<{ token: string; user: User; isNew: boolean }>('POST', 'auth/verify', { email, code });
+  if (r.ok) remember(r.data.token, r.data.user);
+  return r;
+}
+export async function refreshUser(): Promise<User | null> {
+  if (!getToken()) return null;
+  const r = await request<User>('GET', 'me');
+  if (r.ok) remember(getToken(), r.data);
+  return r.ok ? r.data : cachedUser();
+}
+export async function updateProfile(patch: { name?: string; isCoach?: boolean; coachId?: string | null }) {
+  const r = await request<User>('PATCH', 'me', patch);
+  if (r.ok) remember(getToken(), r.data);
+  return r;
+}
+export async function signOut() {
+  await request('POST', 'auth/logout');
+  remember(null, null);
+}
+export const searchCoaches = (q: string) => request<CoachListItem[]>('GET', `coaches?q=${encodeURIComponent(q)}`);
+export const listPlayers = () => request<PlayerListItem[]>('GET', 'players');
+
+// ---- sessions --------------------------------------------------------------
+export const listRemote = (player?: string) => request<SessionListItem[]>('GET', player ? `sessions?player=${player}` : 'sessions');
+export const getRemote = (id: string) => request<SavedSession>('GET', `sessions/${id}`);
+export const deleteRemote = (id: string) => request<{ ok: true }>('DELETE', `sessions/${id}`);
+
+// ---- notes -----------------------------------------------------------------
+export const listNotes = (sessionId: string) => request<Note[]>('GET', `sessions/${sessionId}/notes`);
+export const deleteNote = (id: string) => request<{ ok: true }>('DELETE', `notes/${id}`);
+export async function fetchNoteAudio(id: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(url(`notes/${id}/audio`), { headers: { authorization: `Bearer ${getToken()}` } });
+    return res.ok ? await res.blob() : null;
   } catch {
     return null;
   }
 }
 
-export const listRemote = () => request<SessionListItem[]>('sessions');
-export const getRemote = (id: string) => request<SavedSession>(`sessions/${id}`);
+let syncing: Promise<void> | null = null;
 
-/** Upload every session the server doesn't have yet. */
-export async function syncSessions(): Promise<void> {
+/** Upload every session and note the server doesn't have yet. Safe to call often. */
+export function syncAll(): Promise<void> {
+  syncing ??= doSync().finally(() => (syncing = null));
+  return syncing;
+}
+
+async function doSync() {
+  if (!getToken()) return;
   for (const s of loadSessions()) {
     if (s.synced) continue;
     const { synced: _synced, ...body } = s;
-    const ok = await request<{ id: string }>(`sessions/${s.id}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!ok) return; // server unreachable: try again next time
-    markSynced(s.id);
+    const r = await request<{ id: string }>('PUT', `sessions/${s.id}`, body);
+    if (r.ok) markSynced(s.id);
+    else if (r.status === 0 || r.status === 401) return; // offline or signed out: try again later
+  }
+  const mine = new Set(loadSessions().filter((s) => s.synced).map((s) => s.id));
+  for (const n of await allPendingNotes()) {
+    // A note on one of our own sessions waits until that session has been uploaded.
+    if (n.own && !mine.has(n.sessionId)) continue;
+    if (!n.metaSynced) {
+      const r = await request<Note>('PUT', `sessions/${n.sessionId}/notes/${n.id}`, {
+        kind: n.kind, role: n.role, text: n.text, duration: n.duration, createdAt: n.createdAt,
+      });
+      if (!r.ok) {
+        if (r.status === 0 || r.status === 401) return;
+        continue;
+      }
+      n.metaSynced = true;
+      await savePendingNote(n);
+    }
+    if (n.blob) {
+      const r = await request('PUT', `notes/${n.id}/audio`, undefined, { blob: n.blob, type: n.mime ?? n.blob.type });
+      if (!r.ok) {
+        if (r.status === 0 || r.status === 401) return;
+        continue;
+      }
+    }
+    await removePendingNote(n.id);
   }
 }

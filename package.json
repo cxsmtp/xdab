@@ -3,13 +3,17 @@
   "private": true,
   "version": "0.2.0",
   "type": "module",
-  "workspaces": ["shared", "client", "server"],
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
   "scripts": {
     "dev": "npm run dev -w client",
     "dev:server": "npm run dev -w server",
     "build": "npm run build -w client && npm run build -w server",
     "start": "npm start -w server",
-    "test": "vitest run",
+    "test": "npm run build -w server && vitest run",
     "typecheck": "tsc --noEmit -p shared && tsc --noEmit -p client && tsc --noEmit -p server"
   },
   "devDependencies": {

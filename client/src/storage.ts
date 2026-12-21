@@ -24,6 +24,7 @@ const write = (k: string, v: unknown) => {
 
 export const loadSessions = () => read<LocalSession[]>(KEY, []);
 export const saveSession = (s: LocalSession) => write(KEY, [s, ...loadSessions().filter((x) => x.id !== s.id)].slice(0, 50));
+export const removeSession = (id: string) => write(KEY, loadSessions().filter((x) => x.id !== id));
 export const markSynced = (id: string) => write(KEY, loadSessions().map((x) => (x.id === id ? { ...x, synced: true } : x)));
 export const loadSetup = () => read<SessionSetup | null>('xdab.setup', null);
 export const saveSetup = (s: SessionSetup) => write('xdab.setup', s);
