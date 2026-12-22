@@ -140,6 +140,35 @@ describe('shuttle seen in the picture', () => {
     expect(session.flightsSeen).toBe(1);
   });
 
+  it('tells a straight shot from a cross-court one by where the shuttle was last seen', () => {
+    const run = (endX: number) => {
+      const session = new Session(setup);
+      session.toImage = H.toImage;
+      const strokes: StrokeEvent[] = [];
+      session.onStroke = (st) => strokes.push(st);
+      const push = (t: number): ArmPose => ({ phi: sweep(t, 1.0, 0.6, 30, 0), reach: 0.5 });
+      let sent = false;
+      for (let i = 0; i < 3 * FPS; i++) {
+        const t = i / FPS;
+        const near = figure(0.5, 0.9, 0.25, push(t)), far = figure(0.5, 0.25, 0.12, { phi: 100, reach: 0.6 });
+        session.onFrame(t, [
+          { ...near, slot: 'near1', court: applyH(H.toCourt, { x: 0.5, y: 0.9 }) },
+          { ...far, slot: 'far1', court: applyH(H.toCourt, { x: 0.5, y: 0.25 }) },
+        ]);
+        if (!sent && t >= 1.5) {
+          sent = true;
+          const points = Array.from({ length: 20 }, (_, k) => ({ x: 400 + ((endX - 400) * k) / 19, y: 330 - k * 10, t: 1.35 + k / 60 }));
+          session.onFlight({ id: 1, points, vx: (endX - 400) * 3, vy: -600, ended: false }, 800, 480);
+          session.onFlight({ id: 1, points, vx: (endX - 400) * 3, vy: -600, ended: true }, 800, 480);
+        }
+      }
+      return [strokes[0]?.dir, session.summary().directions?.us];
+    };
+    expect(run(410)[0]).toBe('straight');
+    expect(run(700)[0]).toBe('cross');
+    expect(Object.values(run(700)[1] ?? {})[0]).toEqual({ straight: 0, cross: 1 });
+  });
+
   it('ignores a shuttle on the next court', () => {
     const session = new Session(setup);
     const strokes: StrokeEvent[] = [];

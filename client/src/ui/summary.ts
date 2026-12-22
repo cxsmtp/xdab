@@ -264,10 +264,10 @@ export function summaryScreen(app: App, input: SummaryInput) {
         h('h2', {}, 'Strokes'),
         types.length
           ? h('table', { class: 'strokes' },
-              h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Stroke'), h('th', { scope: 'col', class: 'num' }, asCoach ? 'Player' : 'You'), h('th', { scope: 'col', class: 'num' }, 'Opponents'))),
+              h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Stroke'), h('th', { scope: 'col', class: 'num' }, asCoach ? 'Player' : 'You'), h('th', { scope: 'col', class: 'num' }, 'Straight'), h('th', { scope: 'col', class: 'num' }, 'Cross'), h('th', { scope: 'col', class: 'num' }, 'Opponents'))),
               h('tbody', {},
-                types.map((t) => h('tr', {}, h('th', { scope: 'row' }, STROKE_LABEL[t]), h('td', { class: 'num' }, sm.strokes.us[t] ?? 0), h('td', { class: 'num' }, sm.strokes.them[t] ?? 0))),
-                h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), h('td', { class: 'num' }, sm.strokeTotal.us), h('td', { class: 'num' }, sm.strokeTotal.them)),
+                types.map((t) => h('tr', {}, h('th', { scope: 'row' }, STROKE_LABEL[t]), h('td', { class: 'num' }, sm.strokes.us[t] ?? 0), h('td', { class: 'num' }, sm.directions?.us?.[t]?.straight ?? '–'), h('td', { class: 'num' }, sm.directions?.us?.[t]?.cross ?? '–'), h('td', { class: 'num' }, sm.strokes.them[t] ?? 0))),
+                h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), h('td', { class: 'num' }, sm.strokeTotal.us), h('td', {}), h('td', {}), h('td', { class: 'num' }, sm.strokeTotal.them)),
               ),
             )
           : h('p', { class: 'hint' }, 'No strokes were detected.'),

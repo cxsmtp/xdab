@@ -56,6 +56,7 @@ export async function liveScreen(app: App) {
     tracker = new Tracker(H.toCourt, setup.format);
     finder = new PlayerFinder(H.toImage, H.toCourt, size.width / size.height, setup.format === 'singles' ? 1 : 2);
     lines = projectLines(H.toImage);
+    session.toImage = H.toImage;
   };
   useCourt();
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;

@@ -76,6 +76,8 @@ export interface StrokeEvent {
   /** The shuttle was seen leaving in the right direction for this stroke. */
   shuttle?: boolean;
   flight?: { speed: number; rise: number; dur: number };
+  /** Where the shot went across the court, when the shuttle was followed far enough to tell. */
+  dir?: 'straight' | 'cross';
   /** Set when the stroke was triggered by a heard hit: its loudness in dB against that side's usual hit. */
   loud?: number;
   feedback: Feedback[];

@@ -1,5 +1,5 @@
 import { CFG } from '../config';
-import { COURT_L, COURT_W, dist, NET_Y } from '../geometry';
+import { applyH, COURT_L, COURT_W, dist, NET_Y, type Homography } from '../geometry';
 import type { StrokeLogEntry } from '../saved';
 import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEvent, StrokeType, Team, TrackedPose } from '../types';
 import type { Hit } from '../audio/hits';
@@ -40,6 +40,8 @@ export interface SessionSummary {
   duration: number;
   strokes: Record<Team, Partial<Record<StrokeType, number>>>;
   strokeTotal: Record<Team, number>;
+  /** For strokes whose shuttle was followed far enough: how many went straight and how many cross-court. */
+  directions?: Partial<Record<Team, Partial<Record<StrokeType, { straight: number; cross: number }>>>>;
   technique: Record<string, TechniqueRow[]>;
   players: Record<string, PlayerStats>;
   rallies: RallySummary[];
@@ -359,7 +361,7 @@ export class Session {
       }
     }
     if (f.ended) {
-      if (rec.stroke) this.refineFromFlight(rec.stroke, f, height, rec.torso);
+      if (rec.stroke) { this.refineFromFlight(rec.stroke, f, height, rec.torso); this.directionFromFlight(rec.stroke, f, width); }
       // The path, thinned to a dozen points, for the picture of the session.
       if (this.flightPaths.length < 300) {
         const step = Math.max(1, Math.ceil(f.points.length / 12));
@@ -371,6 +373,31 @@ export class Session {
   }
 
   /** How the shuttle flew says more about the stroke than the arm does: high and long, fast and flat, or slow and short. */
+  /** Court-to-picture mapping, set by the screen that knows the court corners; needed to tell straight from cross. */
+  toImage: Homography | null = null;
+
+  /**
+   * Straight or cross-court. The shuttle's height moves it up and down the picture but not sideways, so where
+   * it was last seen left-to-right says where across the court it was. How far away it was is not known, so
+   * the sideways travel is worked out twice, as if it were at the net and as if at the far baseline; the shot
+   * is named only when both agree.
+   */
+  private directionFromFlight(ev: StrokeEvent, f: Flight, width: number) {
+    const c = CFG.shuttle, H = this.toImage;
+    const last = f.points[f.points.length - 1];
+    if (!H || ev.type.startsWith('serve') || last.t - f.points[0].t < c.dirMinDur) return;
+    const xi = last.x / width;
+    const across = (depth: number) => {
+      const a = applyH(H, { x: 0, y: depth }).x, b = applyH(H, { x: COURT_W, y: depth }).x;
+      return Math.abs(b - a) < 1e-6 ? NaN : (COURT_W * (xi - a)) / (b - a);
+    };
+    const end = ev.court.y > NET_Y ? 0 : COURT_L;
+    const d1 = across(NET_Y) - ev.court.x, d2 = across(end) - ev.court.x;
+    if (!Number.isFinite(d1) || !Number.isFinite(d2)) return;
+    if (Math.abs(d1) <= c.straightWithin && Math.abs(d2) <= c.straightWithin) ev.dir = 'straight';
+    else if (Math.sign(d1) === Math.sign(d2) && Math.min(Math.abs(d1), Math.abs(d2)) >= c.crossBeyond) ev.dir = 'cross';
+  }
+
   private refineFromFlight(ev: StrokeEvent, f: Flight, height: number, torso: number) {
     const c = CFG.shuttle;
     const p0 = f.points[0], pn = f.points[f.points.length - 1];
@@ -536,6 +563,7 @@ export class Session {
         hand: s.hand,
         ...(s.source ? { src: s.source === 'heard' ? 'h' as const : s.source === 'shuttle' ? 'f' as const : 's' as const } : {}),
         ...(s.shuttle ? { sh: 1 as const } : {}),
+        ...(s.dir ? { dir: s.dir === 'cross' ? 'c' as const : 's' as const } : {}),
         ...(s.flight ? { fl: [s.flight.speed, s.flight.rise, s.flight.dur] as [number, number, number] } : {}),
         ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
@@ -546,8 +574,10 @@ export class Session {
   summary(): SessionSummary {
     const strokes: SessionSummary['strokes'] = { us: {}, them: {} };
     const strokeTotal = { us: 0, them: 0 };
+    const directions: NonNullable<SessionSummary['directions']> = {};
     for (const s of this.strokes) {
       strokes[s.team][s.type] = (strokes[s.team][s.type] ?? 0) + 1;
+      if (s.dir) { const d = ((directions[s.team] ??= {})[s.type] ??= { straight: 0, cross: 0 }); d[s.dir]++; }
       strokeTotal[s.team]++;
     }
     const technique: Record<string, TechniqueRow[]> = {};
@@ -561,6 +591,7 @@ export class Session {
     return {
       duration: this.startT === null ? 0 : this.lastT - this.startT,
       strokes, strokeTotal, technique,
+      ...(Object.keys(directions).length ? { directions } : {}),
       drill: this.drill(strokeTotal, strokes),
       players: Object.fromEntries([...this.stats].map(([k, st]) => {
         const seen = this.analyzers.get(k as SlotId)?.handSeen;

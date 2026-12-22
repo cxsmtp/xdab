@@ -48,6 +48,10 @@ export const CFG = {
     startSlack: 0.03,
     /** How far back in time (s) a flight is traced towards the hitter: it is usually picked up just after the hit. */
     startBack: 0.12,
+    /** Straight or cross: sideways travel (m) below / above which a shot is called straight / cross, and the least time followed (s). */
+    straightWithin: 1.0,
+    crossBeyond: 1.6,
+    dirMinDur: 0.25,
     /** A flight that never rises above this many torso heights below the middle of the near player's torso is on the floor. */
     floorBelow: 0.8,
     minArea: 2,

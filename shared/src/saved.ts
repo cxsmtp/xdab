@@ -56,6 +56,8 @@ export interface StrokeLogEntry {
   src?: 'h' | 's' | 'f';
   /** The shuttle's flight after the stroke: [speed, rise] in hitter torso heights (per second for speed), and seconds followed. */
   fl?: [number, number, number];
+  /** s = straight, c = cross-court, when the shuttle was followed far enough to tell. */
+  dir?: 's' | 'c';
   /** 1 when the shuttle was seen leaving in the right direction for this stroke. */
   sh?: 1;
   /** Loudness of the hit in dB against that side's usual hit, when the hit was heard. */
