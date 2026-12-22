@@ -155,3 +155,41 @@ async function doSync() {
     await removePendingNote(n.id);
   }
 }
+
+// ---- session video -----------------------------------------------------------
+const PIECE = 4 * 1024 * 1024;
+const VIDEO_DONE = 'xdab.video.done';
+export const videoStored = (id: string) => (localStorage.getItem(VIDEO_DONE) ?? '').split(',').includes(id);
+export const remoteVideo = (id: string) => request<{ size: number; done: boolean }>('GET', `sessions/${id}/video/have`);
+
+/**
+ * Sends a session's video to the XDab server in pieces, carrying on from wherever an
+ * earlier try stopped. `progress` is told the share sent so far (0 to 1).
+ */
+export async function uploadVideo(id: string, video: Blob, progress: (share: number) => void): Promise<Result<{ done: boolean }>> {
+  const type = video.type.includes('mp4') ? 'video/mp4' : 'video/webm';
+  const have = await remoteVideo(id);
+  if (!have.ok) return have;
+  let at = have.data.done ? video.size : Math.min(have.data.size, video.size);
+  let failures = 0;
+  while (at < video.size) {
+    const piece = video.slice(at, at + PIECE);
+    const r = await request<{ size: number; done: boolean }>('PUT', `sessions/${id}/video?at=${at}&total=${video.size}`, undefined, { blob: piece, type });
+    if (r.ok) { at = r.data.done ? video.size : r.data.size; failures = 0; progress(at / video.size); continue; }
+    if (r.status === 409) { const again = await remoteVideo(id); if (!again.ok) return again; at = again.data.size; }
+    else if (r.status === 0 && failures < 3) await new Promise((ok) => setTimeout(ok, 2000 * 2 ** failures));
+    else return r;
+    if (++failures > 4) return { ok: false, status: r.status, error: r.error };
+  }
+  const done = (localStorage.getItem(VIDEO_DONE) ?? '').split(',').filter(Boolean);
+  localStorage.setItem(VIDEO_DONE, [...done, id].slice(-300).join(','));
+  return { ok: true, data: { done: true } };
+}
+export async function fetchVideo(id: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(url(`sessions/${id}/video`), { headers: { authorization: `Bearer ${getToken()}` } });
+    return res.ok ? await res.blob() : null;
+  } catch {
+    return null;
+  }
+}

@@ -135,6 +135,9 @@ analysis on a recorded clip.
   the frames are read in a background worker so none are missed.
 - Each session's video is kept on the phone (newest four) and can be downloaded
   with the data as one zip from the summary screen.
+- Each session's video is also sent to the server by itself (in pieces, resuming
+  after a break) and kept in `DATA_DIR/video`, up to `VIDEO_STORE_GB` (default 8),
+  oldest removed first. The player, their coach and the admin can download it.
 - With `GOOGLE_CLIENT_ID` set on the server (a Google OAuth web client whose
   allowed JavaScript origin is the site), a player can connect Google Drive on
   the profile screen; each session's zip then uploads from the phone straight to

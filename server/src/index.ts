@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,12 @@ const MAX_JSON = 2 * 1024 * 1024;
 const MAX_AUDIO = 12 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Session videos, kept so the player, their coach and the admin can get them back. Oldest go first once the store is full. */
+const VIDEO_DIR = join(DATA_DIR, 'video');
+const MAX_VIDEO = 1024 * 1024 * 1024;
+const MAX_VIDEO_CHUNK = 9 * 1024 * 1024;
+const VIDEO_STORE = Number(process.env.VIDEO_STORE_GB ?? 8) * 1024 * 1024 * 1024;
+const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
 const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
 const db = openDb(DATA_DIR);
@@ -329,12 +335,76 @@ route('PUT', 'sessions/:id', async (req, _res, [id]) => {
   return { id };
 });
 
+async function storedVideo(id: string): Promise<{ file: string; size: number; type: string } | null> {
+  for (const [type, ext] of Object.entries(VIDEO_TYPES)) {
+    const file = join(VIDEO_DIR, `${id}.${ext}`);
+    const info = await stat(file).catch(() => null);
+    if (info) return { file, size: info.size, type };
+  }
+  return null;
+}
+const removeVideo = (id: string) => Promise.all(['mp4', 'webm', 'part'].map((ext) => rm(join(VIDEO_DIR, `${id}.${ext}`), { force: true })));
+
+/** Keeps the video store within its size by removing the oldest videos. */
+async function trimVideos() {
+  const files = await Promise.all((await readdir(VIDEO_DIR)).map(async (name) => ({ name, ...(await stat(join(VIDEO_DIR, name))) })));
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let total = 0;
+  for (const f of files) {
+    total += f.size;
+    if (total > VIDEO_STORE) await rm(join(VIDEO_DIR, f.name), { force: true });
+  }
+}
+
+// How much of a session's video the server already holds, so an interrupted upload carries on.
+route('GET', 'sessions/:id/video/have', async (req, _res, [id]) => {
+  readableSession(auth(req), id);
+  const done = await storedVideo(id);
+  if (done) return { size: done.size, done: true };
+  const part = await stat(join(VIDEO_DIR, `${id}.part`)).catch(() => null);
+  return { size: part?.size ?? 0, done: false };
+});
+
+// The phone sends the video in pieces: ?at= is where this piece starts, ?total= the full size.
+route('PUT', 'sessions/:id/video', async (req, _res, [id], url) => {
+  const user = auth(req);
+  const s = readableSession(user, id);
+  if (s.user_id !== user.id && !looksAfter(user, s.user_id as string)) fail(403, 'only the phone that recorded the session can add its video');
+  const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (!VIDEO_TYPES[type]) fail(415, 'unsupported video type');
+  const at = Number(url.searchParams.get('at')), total = Number(url.searchParams.get('total'));
+  if (!Number.isInteger(at) || !Number.isInteger(total) || at < 0 || total <= 0 || total > MAX_VIDEO) fail(400, 'bad position or size');
+  if (await storedVideo(id)) return { size: total, done: true };
+  await mkdir(VIDEO_DIR, { recursive: true });
+  const part = join(VIDEO_DIR, `${id}.part`);
+  if (at === 0) await rm(part, { force: true });
+  const have = (await stat(part).catch(() => null))?.size ?? 0;
+  if (have !== at) fail(409, `expected the piece starting at ${have}`);
+  const data = await readRaw(req, MAX_VIDEO_CHUNK);
+  if (!data.length || at + data.length > total) fail(400, 'piece does not fit');
+  await appendFile(part, data);
+  if (at + data.length < total) return { size: at + data.length, done: false };
+  await rename(part, join(VIDEO_DIR, `${id}.${VIDEO_TYPES[type]}`));
+  await trimVideos();
+  return { size: total, done: true };
+});
+
+route('GET', 'sessions/:id/video', async (req, res, [id]) => {
+  readableSession(auth(req), id);
+  const v = await storedVideo(id);
+  if (!v) fail(404, 'no video stored for this session');
+  res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+  createReadStream(v!.file).pipe(res);
+  return res;
+});
+
 route('DELETE', 'sessions/:id', async (req, _res, [id]) => {
   const user = auth(req);
   const s = readableSession(user, id);
   if (s.user_id !== user.id) fail(403, 'only the player can delete a session');
   const notes = all('SELECT id FROM notes WHERE session_id = ?', id);
   run('DELETE FROM sessions WHERE id = ?', id);
+  await removeVideo(id);
   await Promise.all(notes.map((n) => rm(join(AUDIO_DIR, n.id as string), { force: true })));
   return { ok: true };
 });

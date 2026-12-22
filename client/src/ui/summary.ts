@@ -2,7 +2,7 @@ import { driveOn, driveSent, sendToDrive } from '../drive';
 import { loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
 import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, deleteRemote } from '../api';
+import { cachedUser, deleteRemote, fetchVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
@@ -89,9 +89,48 @@ export function summaryScreen(app: App, input: SummaryInput) {
   const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to phone');
   const driveBtn = h('button', { type: 'button', hidden: true }, 'Send to Google Drive');
   const driveNote = h('p', { class: 'hint', role: 'status' });
+  const serverNote = h('p', { class: 'hint', role: 'status' });
+  const retryBtn = h('button', { type: 'button', hidden: true }, 'Send video to XDab again');
+  const serverBtn = h('button', { type: 'button', hidden: true, onclick: async () => {
+    serverBtn.disabled = true;
+    const blob = await fetchVideo(saved.id);
+    serverBtn.disabled = false;
+    if (!blob) return void (error.textContent = 'Could not download the video.');
+    const a = h('a', { href: URL.createObjectURL(blob), download: `xdab-video-${saved.id}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  } });
+  // Every session's video is sent to the XDab server by itself, where the player, coach and admin can get it.
+  const keepOnServer = async (video: Blob, triesLeft: number): Promise<void> => {
+    retryBtn.hidden = true;
+    if (!getToken()) return;
+    if (videoStored(saved.id)) return void (serverNote.textContent = 'Video saved to XDab.');
+    // The session's data has to arrive first; it is sent in the background.
+    if (!loadSessions().find((s) => s.id === saved.id)?.synced) {
+      if (triesLeft > 0) return void setTimeout(() => void keepOnServer(video, triesLeft - 1), 3000);
+      serverNote.textContent = 'Video not sent yet: the session has not reached XDab.';
+      retryBtn.hidden = false;
+      return;
+    }
+    serverNote.textContent = 'Sending video to XDab…';
+    const r = await uploadVideo(saved.id, video, (share) => (serverNote.textContent = `Sending video to XDab… ${Math.round(share * 100)}%`));
+    serverNote.textContent = r.ok ? 'Video saved to XDab.' : `Video not sent yet: ${r.error}`;
+    retryBtn.hidden = r.ok;
+  };
   // The video is still being written for a moment after the session ends, so look a few times.
-  const lookForVideo = (triesLeft: number): void => void loadRecording(saved.id).then((video) => {
-    if (!video) { if (triesLeft > 0) setTimeout(() => lookForVideo(triesLeft - 1), 1500); return; }
+  const lookForVideo = (triesLeft: number): void => void loadRecording(saved.id).then(async (video) => {
+    if (!video) {
+      if (triesLeft > 0) return void setTimeout(() => lookForVideo(triesLeft - 1), 1500);
+      // Not on this phone: offer the copy kept on the server (to the player, their coach or the admin).
+      if (!getToken()) return;
+      const have = await remoteVideo(saved.id);
+      if (!have.ok || !have.data.done) return;
+      serverBtn.hidden = false;
+      serverBtn.textContent = `Download video (${Math.round(have.data.size / 1e6)} MB)`;
+      return;
+    }
+    retryBtn.onclick = () => void keepOnServer(video, 2);
+    void keepOnServer(video, 6);
     const build = () => zip([
       { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
       { name: `xdab-video-${saved.id}.${video.type.includes('mp4') ? 'mp4' : 'webm'}`, data: video },
@@ -224,11 +263,11 @@ export function summaryScreen(app: App, input: SummaryInput) {
             )
           : h('p', { class: 'hint' }, 'No rallies were recorded.'),
       ),
-      driveNote,
+      serverNote, driveNote,
       error,
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'primary', onclick: back }, asCoach ? 'Back to sessions' : 'Done'),
-        zipBtn, driveBtn,
+        zipBtn, driveBtn, retryBtn, serverBtn,
         h('button', { type: 'button', onclick: exportJson }, 'Export data'),
         !asCoach && h('button', { type: 'button', class: 'danger', onclick: () => void remove() }, 'Delete session'),
       ),
