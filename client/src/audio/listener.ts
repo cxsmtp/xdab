@@ -8,6 +8,8 @@ import { HitDetector, type Hit } from '@xdab/shared';
 export interface HitListener {
   /** False when the microphone was refused or the browser has no audio support. */
   readonly active: boolean;
+  /** The microphone stream, so the session's video can be recorded with sound. */
+  readonly stream?: MediaStream;
   stop(): void;
 }
 
@@ -55,6 +57,7 @@ export async function listenToMic(onHit: (h: Hit) => void): Promise<HitListener>
   const detach = attach(ctx, ctx.createMediaStreamSource(stream), () => performance.now() / 1000, onHit, false);
   return {
     active: true,
+    stream,
     stop() {
       detach();
       stream.getTracks().forEach((t) => t.stop());

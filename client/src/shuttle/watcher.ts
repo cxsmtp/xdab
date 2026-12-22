@@ -1,0 +1,57 @@
+import type { Flight } from '@xdab/shared';
+import type { Turn } from '../frame';
+import { ShuttleEye } from './core';
+
+export interface ShuttleWatcher {
+  /** 'background' sees every camera frame; 'page' only sees frames the page has time for. */
+  readonly mode: 'background' | 'page' | 'off';
+  setTurn(turn: Turn): void;
+  /** For 'page' mode: call on every video frame with that frame's time. */
+  frame(video: HTMLVideoElement, t: number): void;
+  stop(): void;
+}
+
+type OnFlight = (f: Flight, width: number, height: number) => void;
+type Processor = new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
+
+/**
+ * Starts following the shuttle. With a live camera in a browser that allows it, the frames
+ * go to a background worker. Flight times there are wall-clock; `toClock` turns them into
+ * the page's clock (seconds). Otherwise frames are read on the page as they are drawn.
+ */
+export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: OnFlight): ShuttleWatcher {
+  const P = (window as unknown as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
+  const track = stream?.getVideoTracks()[0];
+  if (P && track && typeof Worker !== 'undefined') {
+    try {
+      const clone = track.clone();
+      const readable = new P({ track: clone }).readable;
+      const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number }>) => {
+        for (const f of e.data.flights) {
+          // Wall-clock seconds to the page's own clock.
+          const shift = performance.timeOrigin / 1000;
+          f.points.forEach((p) => (p.t -= shift));
+          onFlight(f, e.data.width, e.data.height);
+        }
+      };
+      worker.postMessage({ type: 'start', readable, turn }, [readable as unknown as Transferable]);
+      return {
+        mode: 'background',
+        setTurn: (t) => worker.postMessage({ type: 'turn', turn: t }),
+        frame() {},
+        stop() { worker.postMessage({ type: 'stop' }); clone.stop(); setTimeout(() => worker.terminate(), 300); },
+      };
+    } catch { /* fall through to reading frames on the page */ }
+  }
+  const eye = new ShuttleEye();
+  let current = turn;
+  return {
+    mode: 'page',
+    setTurn: (t) => (current = t),
+    frame(video, t) {
+      for (const f of eye.push(video, video.videoWidth, video.videoHeight, current, t)) onFlight(f, eye.width, eye.height);
+    },
+    stop() {},
+  };
+}

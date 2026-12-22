@@ -3,6 +3,7 @@ import { COURT_L, COURT_W, dist, NET_Y } from '../geometry';
 import type { StrokeLogEntry } from '../saved';
 import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEvent, StrokeType, Team, TrackedPose } from '../types';
 import type { Hit } from '../audio/hits';
+import type { Flight } from '../vision/shuttle';
 import { arm, heightAboveShoulders, inRange, kneeAngles, PlayerAnalyzer, type Power, type RawStroke, type Sample } from './playerAnalyzer';
 import { ALL_RULE_LABELS, evaluateStroke, MOVEMENT_RULES } from './rules';
 
@@ -40,6 +41,11 @@ export interface SessionSummary {
   technique: Record<string, TechniqueRow[]>;
   players: Record<string, PlayerStats>;
   rallies: RallySummary[];
+  /**
+   * What kind of practice it looked like: shuttles fed to one side (the other side hardly ever
+   * hits with a racket), one stroke repeated, or rallies. `focus` is the repeated stroke.
+   */
+  drill?: { kind: 'feeding' | 'single-stroke' | 'rally'; focus?: StrokeType };
 }
 
 interface Pending {
@@ -76,6 +82,11 @@ export class Session {
   private levels: Record<Side, number[]> = { near: [], far: [] };
   /** Hits heard that no tracked player could be matched to. */
   unmatchedHits = 0;
+  /** Shuttle flights followed so far. */
+  flightsSeen = 0;
+  private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent }[] = [];
+  /** Where each side's player was last seen in the picture (0..1), and their torso height there. */
+  private sideSeen: { near?: { x: number; y: number; torso: number }; far?: { x: number; y: number; torso: number } } = {};
   /** Times of recent sounds, clear or faint. */
   private heard: number[] = [];
 
@@ -138,6 +149,11 @@ export class Session {
 
     for (const p of tracked) {
       const an = this.analyzers.get(p.slot)!;
+      const im = p.image;
+      if (im[23] && im[24] && im[11] && im[12]) {
+        const hy = (im[23].y + im[24].y) / 2, sy = (im[11].y + im[12].y) / 2;
+        this.sideSeen[an.side] = { x: (im[23].x + im[24].x + im[11].x + im[12].x) / 4, y: (hy + sy) / 2, torso: Math.max(0.01, Math.abs(hy - sy)) };
+      }
       const prev = an.lastSample;
       const raw = an.push(t, p, this.rallyLive);
       const cur = an.lastSample!;
@@ -173,15 +189,17 @@ export class Session {
     if (this.rally && t - this.lastStrokeT > CFG.rally.gap) this.endRally();
   }
 
-  private accept(slot: SlotId, raw: RawStroke, source: 'heard' | 'seen', loud?: number) {
+  private accept(slot: SlotId, raw: RawStroke, source: 'heard' | 'seen' | 'shuttle', loud?: number): StrokeEvent | null {
     const team = this.teamOf(slot);
-    this.recordStroke({
+    const ev: StrokeEvent = {
       id: this.nextId++, slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
       hand: raw.hand, peakSpeed: raw.peakSpeed, zone: raw.zone, court: raw.court, jump: raw.jump,
       source,
       ...(loud === undefined ? {} : { loud }),
       feedback: team === 'us' ? evaluateStroke(raw) : [],
-    });
+    };
+    this.recordStroke(ev);
+    return ev;
   }
 
   /** True while the microphone is hearing hits, so strokes are timed by sound. */
@@ -199,27 +217,32 @@ export class Session {
     if (this.heard.length > 40) this.heard.shift();
     // Only a clear click shows the mic can hear play; faint ones may be anything.
     if (hit.contrast >= CFG.audio.minContrast) this.lastHeardT = Math.max(this.lastHeardT ?? hit.t, hit.t);
-    this.pending.push({ due: hit.t + CFG.stroke.followThrough + 0.06, run: () => this.resolveHit(hit) });
+    this.pending.push({ due: hit.t + CFG.stroke.followThrough + 0.16, run: () => this.resolveHit(hit) });
   }
 
   private resolveHit(hit: Hit) {
     const c = CFG.audio;
     const faint = hit.contrast < c.minContrast;
+    // A shuttle seen leaving at this moment says which side hit it, whatever the swings look like.
+    const seen = this.flights.find((f) => Math.abs(f.hitT - hit.t) <= 0.3);
     const swings = [...this.analyzers]
       .map(([slot, an]) => ({ slot, an, sw: an.swingNear(hit.t) }))
-      .filter((x) => x.sw && x.sw.speed >= (faint ? c.weakSwing : c.minSwing))
+      .filter((x) => x.sw && (seen ? this.teamOf(x.slot) === seen.team : x.sw.speed >= (faint ? c.weakSwing : c.minSwing)))
       .sort((a, b) => b.sw!.speed - a.sw!.speed);
     const prev = this.strokes[this.strokes.length - 1];
     const recent = prev && hit.t - prev.t < 1.5 ? prev : null;
     let pick: (typeof swings)[number] | undefined = swings[0];
-    if (recent && pick && this.teamOf(pick.slot) === recent.team) {
+    if (!seen && recent && pick && this.teamOf(pick.slot) === recent.team) {
       // The sides take turns, so the same side again means either the wrong player was picked
       // or the hit in between was missed. Prefer a swing from the other side; accept the same
       // side only when its swing is far stronger and there was time for a missed hit in between.
       const other = swings.find((x) => this.teamOf(x.slot) !== recent.team);
       const roomForMissed = hit.t - recent.t >= CFG.audio.missedHitGap;
       const clearSwing = pick.sw!.speed >= CFG.stroke.speedOn && (!other || pick.sw!.speed >= CFG.audio.missedHitRatio * other.sw!.speed);
-      if (!(roomForMissed && clearSwing)) pick = other;
+      // When shuttles are being fed (by hand or from a pile) one side hits again and again, about
+      // a second or more apart, and nobody on the other side swings.
+      const fed = hit.t - recent.t >= CFG.audio.feedGap && (this.fedSide() === recent.team || (!other && pick.sw!.speed >= CFG.audio.weakSwing));
+      if (!(fed || (roomForMissed && clearSwing))) pick = other;
     }
     if (recent && hit.t - recent.t < CFG.stroke.minBetweenHits) pick = undefined; // an echo of the same hit
     if (!pick) {
@@ -237,7 +260,74 @@ export class Session {
     usual.push(hit.level);
     if (usual.length > 40) usual.shift();
     const raw = pick.an.strokeAt(hit.t, this.rallyLive, power);
-    if (raw) this.accept(pick.slot, raw, 'heard', loud === undefined ? undefined : Math.round(loud));
+    if (raw) {
+      const ev = this.accept(pick.slot, raw, 'heard', loud === undefined ? undefined : Math.round(loud));
+      if (seen && ev) { ev.shuttle = true; seen.stroke = ev; }
+    }
+  }
+
+  /**
+   * The shuttle was seen flying (see vision/shuttle.ts). Called once when a flight becomes
+   * certain and again when it ends. Which way it left says which side hit it, and when; that
+   * confirms a stroke already found, or finds one that made no sound and showed no clear swing,
+   * as soft drops and net shots often do. How it flew then refines the kind of stroke.
+   * Positions are in pixels of a frame `width` by `height`.
+   */
+  onFlight(f: Flight, width: number, height: number) {
+    const c = CFG.shuttle;
+    let rec = this.flights.find((x) => x.id === f.id);
+    if (!rec) {
+      const p0 = f.points[0];
+      const start = { x: p0.x / height, y: p0.y / height };
+      const v = { x: f.vx / height, y: f.vy / height };
+      const near = this.sideSeen.near, far = this.sideSeen.far;
+      // Towards the far players means the near side hit it. With only one side in view, up the picture is away.
+      const away = near && far ? v.x * (far.x * width / height - near.x * width / height) + v.y * (far.y - near.y) > 0 : v.y < 0;
+      const hitter = away ? near : far;
+      const side: 'near' | 'far' = away ? 'near' : 'far';
+      const team = [...this.analyzers].find(([, an]) => an.side === side);
+      if (!team) return;
+      const speed = Math.hypot(v.x, v.y);
+      const back = hitter ? Math.hypot(start.x - hitter.x * width / height, start.y - hitter.y) / Math.max(speed, 1e-3) : 0.1;
+      rec = { id: f.id, hitT: p0.t - Math.min(c.maxBackdate, back), team: this.teamOf(team[0]), side, torso: hitter?.torso ?? 0.1 };
+      this.flights.push(rec);
+      if (this.flights.length > 30) this.flights.shift();
+      this.flightsSeen++;
+      const hitT = rec.hitT;
+      const match = [...this.strokes].reverse().find((s) => Math.abs(s.t - hitT) <= c.sameAsStroke);
+      if (match) {
+        if (match.team === rec.team) { match.shuttle = true; rec.stroke = match; }
+      } else if (this.possible(hitT, rec.team)) {
+        const pick = [...this.analyzers]
+          .filter(([slot]) => this.teamOf(slot) === rec!.team)
+          .map(([slot, an]) => ({ slot, an, sw: an.swingNear(hitT) }))
+          .filter((x) => x.sw)
+          .sort((a, b) => b.sw!.speed - a.sw!.speed)[0];
+        const raw = pick?.an.strokeAt(hitT, this.rallyLive, null);
+        if (pick && raw) {
+          const ev = this.accept(pick.slot, raw, 'shuttle');
+          if (ev) { ev.shuttle = true; rec.stroke = ev; }
+        }
+      }
+    }
+    if (f.ended && rec.stroke) this.refineFromFlight(rec.stroke, f, height, rec.torso);
+  }
+
+  /** How the shuttle flew says more about the stroke than the arm does: high and long, fast and flat, or slow and short. */
+  private refineFromFlight(ev: StrokeEvent, f: Flight, height: number, torso: number) {
+    const c = CFG.shuttle;
+    const p0 = f.points[0], pn = f.points[f.points.length - 1];
+    const top = Math.min(...f.points.map((p) => p.y));
+    const rise = (p0.y - top) / height / torso;
+    const speed = Math.hypot(f.vx, f.vy) / height / torso;
+    ev.flight = { speed: Math.round(speed * 10) / 10, rise: Math.round(rise * 10) / 10, dur: Math.round((pn.t - p0.t) * 100) / 100 };
+    if (ev.type.startsWith('serve')) return;
+    const high = rise >= c.highRise, fast = speed >= c.fastSpeed, slow = speed <= c.slowSpeed;
+    let type: StrokeType = ev.type;
+    if (ev.category === 'overhead') type = high ? 'clear' : fast ? 'smash' : slow ? 'drop' : ev.type;
+    else if (ev.category === 'under') type = high ? 'lift' : slow || ev.zone === 'front' ? 'net-shot' : ev.type;
+    else type = high ? 'lift' : fast ? 'drive' : slow ? (ev.zone === 'front' ? 'net-shot' : 'block') : ev.type;
+    ev.type = type;
   }
 
   /**
@@ -245,6 +335,21 @@ export class Session {
    * come almost together, and one pair cannot hit twice in quick succession.
    * A swing that breaks this is a practice swing, a feint or a tracking glitch.
    */
+  /** The side that has hit the last few strokes in a row, if any: shuttles are being fed to it. */
+  private fedSide(): Team | null {
+    const last = this.strokes.slice(-3);
+    return last.length === 3 && last.every((s) => s.team === last[0].team) ? last[0].team : null;
+  }
+
+  private drill(strokeTotal: Record<Team, number>, strokes: SessionSummary['strokes']): SessionSummary['drill'] {
+    const all = strokeTotal.us + strokeTotal.them;
+    if (all < 6) return undefined;
+    const top = (Object.entries(strokes.us) as [StrokeType, number][]).sort((a, b) => b[1] - a[1])[0];
+    const focus = top && top[1] >= 0.7 * strokeTotal.us && strokeTotal.us >= 5 ? top[0] : undefined;
+    if (Math.max(strokeTotal.us, strokeTotal.them) >= 0.85 * all) return { kind: 'feeding', ...(focus ? { focus } : {}) };
+    return focus ? { kind: 'single-stroke', focus } : { kind: 'rally' };
+  }
+
   private possible(t: number, team: Team): boolean {
     const c = CFG.stroke;
     for (let i = this.strokes.length - 1; i >= 0; i--) {
@@ -372,7 +477,9 @@ export class Session {
         type: s.type, side: s.side === 'forehand' ? 'f' : 'b', zone: s.zone, v: r1(s.peakSpeed),
         x: r1(s.court.x), y: r1(s.court.y),
         hand: s.hand,
-        ...(s.source ? { src: s.source === 'heard' ? 'h' as const : 's' as const } : {}),
+        ...(s.source ? { src: s.source === 'heard' ? 'h' as const : s.source === 'shuttle' ? 'f' as const : 's' as const } : {}),
+        ...(s.shuttle ? { sh: 1 as const } : {}),
+        ...(s.flight ? { fl: [s.flight.speed, s.flight.rise, s.flight.dur] as [number, number, number] } : {}),
         ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
       };
@@ -397,6 +504,7 @@ export class Session {
     return {
       duration: this.startT === null ? 0 : this.lastT - this.startT,
       strokes, strokeTotal, technique,
+      drill: this.drill(strokeTotal, strokes),
       players: Object.fromEntries(this.stats),
       rallies: this.rallies,
     };

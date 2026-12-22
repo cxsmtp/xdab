@@ -258,6 +258,8 @@ export function calibrateScreen(app: App) {
   startBtn.addEventListener('click', () => {
     if (!courtHomography(app.corners)) return;
     saveCorners(app.corners);
+    // Fill the whole screen while playing (the tap on Start is what lets the browser allow it).
+    if (app.source === 'camera') void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     rememberCamera(currentCameraId(app.stream));
     leave();
     app.go('live');

@@ -70,8 +70,12 @@ export interface StrokeEvent {
   zone: Zone;
   court: Pt;
   jump: boolean;
-  /** How the stroke was noticed: the hit was heard (and a swing matched it), or only the swing was seen. */
-  source?: 'heard' | 'seen';
+  /** How the stroke was noticed: the hit was heard (and a swing matched it), only the swing was seen, or the shuttle was seen leaving. */
+  source?: 'heard' | 'seen' | 'shuttle';
+  /** The shuttle's flight after this stroke, when it was followed: speed and rise in hitter torso heights, and seconds in view. */
+  /** The shuttle was seen leaving in the right direction for this stroke. */
+  shuttle?: boolean;
+  flight?: { speed: number; rise: number; dur: number };
   /** Set when the stroke was triggered by a heard hit: its loudness in dB against that side's usual hit. */
   loud?: number;
   feedback: Feedback[];

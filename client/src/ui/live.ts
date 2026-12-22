@@ -5,6 +5,8 @@ import { listenToMic, listenToVideo, type HitListener } from '../audio/listener'
 import { AUTO_ACCEPT, findCourt } from '../courtFinder';
 import { currentFrame, turnedSize } from '../frame';
 import { PoseEngine } from '../pose/engine';
+import { startRecording, type Recording } from '../videoRecorder';
+import { watchShuttle } from '../shuttle/watcher';
 import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
 import { Tracker } from '@xdab/shared';
@@ -68,6 +70,8 @@ export async function liveScreen(app: App) {
   const flashes = new Map<SlotId, { text: string; until: number }>();
   let stopped = false;
   let frames = 0, fps = 0, fpsMark = performance.now();
+  let allFrames = 0, hitsHeard = 0;
+  const began = performance.now();
   let lastSeenUs = performance.now();
   let awaitingWinner = false;
 
@@ -234,12 +238,14 @@ export async function liveScreen(app: App) {
     const t = app.source === 'file' ? mediaTime : now / 1000;
     let tracked: TrackedPose[] = [];
     try {
+      eyes.frame(video, t);
       tracked = relocating ? [] : tracker.update(engine.detect(currentFrame(video, app.turn), finder), t);
     } catch (e) {
       notice.textContent = `Tracking error: ${(e as Error).message}`;
       return;
     }
     session.onFrame(t, tracked);
+    allFrames++;
     draw(tracked);
 
     if (tracked.some((p) => session.teamOf(p.slot) === 'us')) {
@@ -254,7 +260,7 @@ export async function liveScreen(app: App) {
       frames = 0; fpsMark = now;
       fpsEl.textContent = `${fps} fps`;
       fpsEl.classList.toggle('slow', fps < 15);
-      micEl.textContent = !ears?.active ? 'mic off' : session.hearing ? 'hearing hits' : 'listening';
+      micEl.textContent = `${!ears?.active ? 'mic off' : session.hearing ? 'hearing hits' : 'listening'} · shuttle ${session.flightsSeen}${recording?.active ? ' · rec' : ''}`;
       micEl.classList.toggle('on', session.hearing);
     }
   };
@@ -276,6 +282,7 @@ export async function liveScreen(app: App) {
     if (now === shape || stopped) return;
     shape = now;
     stage.fit();
+    eyes.setTurn(app.turn);
     if (relocating) return;
     relocating = true;
     notice.textContent = 'Phone turned: finding the court again…';
@@ -302,14 +309,45 @@ export async function liveScreen(app: App) {
 
   // Strokes are timed by the sound of the hit when it can be heard; the swing alone is the fallback.
   let ears: HitListener | null = null;
-  const onHit = (hit: Parameters<Session['onHit']>[0]) => session.onHit(hit);
+  const onHit = (hit: Parameters<Session['onHit']>[0]) => { hitsHeard++; session.onHit(hit); };
+  // The session's video is kept on the phone (with the hall sound) so it can be downloaded with the data.
+  let recording: Recording | null = null;
   if (app.source === 'file') ears = listenToVideo(video, onHit);
-  else void listenToMic(onHit).then((l) => { if (stopped) l.stop(); else ears = l; });
+  else {
+    void listenToMic(onHit).then((l) => {
+      if (stopped) return l.stop();
+      ears = l;
+      recording = startRecording(sessionId, app.stream, l.stream ?? null);
+    });
+  }
+
+  // The shuttle is followed frame by frame, in the background where the browser allows it.
+  const eyes = watchShuttle(app.source === 'camera' ? app.stream : null, app.turn, (f, w, hgt) => session.onFlight(f, w, hgt));
+
+  // A phone that is propped up or hand-held drifts. Every few seconds the court is looked for
+  // again, and the outline follows it when two looks in a row agree on a new place.
+  let lastLook: ReturnType<typeof findCourt> = null;
+  const recheck = setInterval(() => {
+    if (stopped || relocating || video.paused) return;
+    const d = findCourt(video, app.turn);
+    const sure = !!d && d.confidence > AUTO_ACCEPT;
+    const far = (a: { x: number; y: number }[], b: { x: number; y: number }[]) => Math.max(...a.map((c, i) => Math.hypot(c.x - b[i].x, c.y - b[i].y)));
+    if (sure && lastLook && far(d!.corners, lastLook.corners) < 0.02 && far(d!.corners, app.corners) > 0.012) {
+      app.corners = d!.corners;
+      useCourt();
+    }
+    lastLook = sure ? d : null;
+  }, 3000);
 
   function finish() {
     if (stopped) return;
     stopped = true;
-    ears?.stop();
+    clearInterval(recheck);
+    eyes.stop();
+    // The recording must be closed before the camera is released, and stored before the microphone goes.
+    const saving = recording?.stop();
+    void (saving ?? Promise.resolve()).then(() => ears?.stop());
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     session.finishRally();
     document.removeEventListener('visibilitychange', onVisible);
     video.removeEventListener('ended', finish);
@@ -322,6 +360,11 @@ export async function liveScreen(app: App) {
       setup: structuredClone(setup),
       summary: session.summary(),
       log: session.strokeLog(),
+      info: {
+        fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
+        video: `${video.videoWidth}x${video.videoHeight}`,
+        shuttle: eyes.mode, flights: session.flightsSeen, hits: hitsHeard,
+      },
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };

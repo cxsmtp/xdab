@@ -124,8 +124,17 @@ analysis on a recorded clip.
   stroke in the saved log says whether it was heard or only seen.
 - The racket hand can be set on a profile and per player (opponents too) at
   set-up; "Auto" works it out from play.
-- The shuttle itself is not tracked. A frame-differencing probe on broadcast
-  footage mostly picked up arms and rackets, not the shuttle.
+- The shuttle is followed with fixed rules (`shared/src/vision/shuttle.ts`):
+  small bright things that are only there for one frame, away from moving
+  people, joined into steady paths. A flight says which side hit and when, so
+  it confirms a stroke, or finds one that made no sound and showed no clear
+  swing; how it flew (high, fast, slow) refines the stroke type. On two phone
+  recordings it followed roughly a third of the shots. On phones that allow it
+  the frames are read in a background worker so none are missed.
+- Each session's video is kept on the phone (newest four) and can be downloaded
+  with the data as one zip from the summary screen.
+- The summary says whether the session looked like shuttle feeding, one stroke
+  repeated, or rallies, and how many pose readings a second the phone managed.
 - Measured on one 15-second broadcast clip of elite doubles with clean sound
   (`client/eval.html` is the frame-by-frame harness): 23 hits heard, 17 credited
   to a player. Of 12 checked by eye, 8 went to the right side, 2 were wrong or

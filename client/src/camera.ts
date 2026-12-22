@@ -11,7 +11,8 @@ export interface CameraInfo {
 const KEY = 'xdab.camera';
 
 export async function openCamera(deviceId?: string): Promise<MediaStream> {
-  const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+  // Full HD: far players and the shuttle are only a few pixels across, so resolution matters more than anything.
+  const base = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } };
   const want = deviceId ?? localStorage.getItem(KEY) ?? undefined;
   let stream: MediaStream;
   try {

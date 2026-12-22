@@ -9,7 +9,9 @@ export interface SavedSession {
   setup: SessionSetup;
   summary: SessionSummary;
   score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
-  /** Every stroke of the session, one compact row each (no video is kept). */
+  /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
+  info?: { fps: number; video: string; shuttle: string; flights: number; hits: number };
+  /** Every stroke of the session, one compact row each. */
   log?: StrokeLogEntry[];
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */
   owner?: { id: string; name: string };
@@ -36,8 +38,12 @@ export interface StrokeLogEntry {
   y: number;
   /** Racket hand used. */
   hand?: 'R' | 'L';
-  /** h = the hit was heard, s = only the swing was seen. */
-  src?: 'h' | 's';
+  /** h = the hit was heard, s = only the swing was seen, f = the shuttle's flight was seen. */
+  src?: 'h' | 's' | 'f';
+  /** The shuttle's flight after the stroke: [speed, rise] in hitter torso heights (per second for speed), and seconds followed. */
+  fl?: [number, number, number];
+  /** 1 when the shuttle was seen leaving in the right direction for this stroke. */
+  sh?: 1;
   /** Loudness of the hit in dB against that side's usual hit, when the hit was heard. */
   db?: number;
   /** Ids of the coaching rules that failed / passed on this stroke. */

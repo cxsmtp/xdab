@@ -28,6 +28,48 @@ export const CFG = {
     /** One pair cannot hit twice within this time: the shuttle has to go over and come back. */
     minBetweenTeamHits: 0.45,
   },
+  /** Following the shuttle through the picture (shared/src/vision/shuttle.ts). Sizes are pixels in a frame about `width` wide. */
+  shuttle: {
+    width: 848,
+    /** Seconds between the frame being judged and the frames it is compared with. */
+    spacing: 0.03,
+    /** A longer wait than this between frames starts afresh. */
+    maxFrameGap: 0.25,
+    /** A candidate pixel is this much brighter than the same pixel a moment before and after. */
+    brighter: 10,
+    /** A pixel that changed by this much counts as moving. */
+    moving: 14,
+    /** Moving pixels in an 8x8 cell (of 64) that mark it as part of a person. */
+    busyCell: 26,
+    minArea: 2,
+    maxArea: 70,
+    maxSize: 16,
+    /** Speed limits for the first step of a path, pixels per second. */
+    minSpeed: 150,
+    maxSpeed: 2700,
+    /** How far a point may be from where the path predicts: pixels, plus a share of the distance moved. */
+    tolerance: 3,
+    bend: 0.3,
+    /** A path is dropped after this long without a point. */
+    maxGap: 0.055,
+    /** Points and pixels travelled before a path counts as a flight. */
+    minPoints: 6,
+    minTravel: 25,
+    /** Steps of a real flight stay within this factor of its typical speed. */
+    steady: 3,
+    /** Share of the distance covered that must be straight-line travel. */
+    straight: 0.6,
+    /** More candidates than this in one frame means the camera moved. */
+    maxCandidates: 30,
+    /** A flight is taken to have been hit at most this long before it was first seen. */
+    maxBackdate: 0.35,
+    /** A stroke within this time of a flight's start is the same hit. */
+    sameAsStroke: 0.45,
+    /** Stroke type from the flight. Lengths are in torso heights of the hitter as seen in the picture. */
+    highRise: 2.2,
+    fastSpeed: 9,
+    slowSpeed: 3.5,
+  },
   audio: {
     /** The band (Hz) where a shuttle hit is loud and voices and footsteps are not. */
     bandLow: 2000,
@@ -66,6 +108,8 @@ export const CFG = {
      */
     missedHitGap: 0.6,
     missedHitRatio: 2,
+    /** The same side hitting again after this long (s) fits shuttles being fed to it. */
+    feedGap: 0.9,
     /** Hits this many dB above / below the player's usual level count as hard / soft. */
     hardAbove: 4,
     softBelow: -5,

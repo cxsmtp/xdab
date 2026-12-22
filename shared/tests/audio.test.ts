@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Session } from '../src/analysis/session';
 import { HitDetector, type Hit } from '../src/audio/hits';
+import { ShuttleTracker, type Flight } from '../src/vision/shuttle';
 import { applyH, courtHomography } from '../src/geometry';
 import type { SessionSetup, StrokeEvent, TrackedPose } from '../src/types';
 import { figure, FULL_FRAME, sweep, type ArmPose } from './synth';
@@ -89,6 +90,56 @@ function play(seconds: number, nearSwings: number[], farSwings: number[], hits: 
   return { session, strokes };
 }
 const hit = (t: number, level = -30): Hit => ({ t, contrast: 8, level });
+
+describe('shuttle seen in the picture', () => {
+  const W = 320, HH = 180;
+  const frame = (dots: { x: number; y: number }[]) => {
+    const g = new Uint8Array(W * HH).fill(60);
+    for (const d of dots) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) g[Math.round(d.y + dy) * W + Math.round(d.x + dx)] = 230;
+    return g;
+  };
+
+  it('follows a small bright thing that moves steadily, and ignores one that stays put', () => {
+    const tr = new ShuttleTracker(W, HH);
+    const flights: Flight[] = [];
+    for (let i = 0; i < 40; i++) {
+      const t = i / 60;
+      // one dot crossing the picture, one fixed light
+      flights.push(...tr.push(frame([{ x: 20 + i * 6, y: 90 - i }, { x: 250, y: 30 }]), t));
+    }
+    flights.push(...tr.flush());
+    const ended = flights.filter((f) => f.ended);
+    expect(ended).toHaveLength(1);
+    expect(ended[0].points.length).toBeGreaterThan(20);
+    expect(ended[0].vx).toBeGreaterThan(300);
+    expect(ended[0].vy).toBeLessThan(0);
+  });
+
+  it('counts a stroke nobody heard when the shuttle is seen leaving the player', () => {
+    const session = new Session(setup);
+    const strokes: StrokeEvent[] = [];
+    session.onStroke = (st) => strokes.push(st);
+    // a gentle push at 1.3 s: far too slow to count as a swing by itself
+    const push = (t: number): ArmPose => ({ phi: sweep(t, 1.0, 0.6, 30, 0), reach: 0.5 });
+    let sent = false;
+    for (let i = 0; i < 3 * FPS; i++) {
+      const t = i / FPS;
+      const near = figure(0.5, 0.9, 0.25, push(t)), far = figure(0.5, 0.25, 0.12, { phi: 100, reach: 0.6 });
+      session.onFrame(t, [
+        { ...near, slot: 'near1', court: applyH(H.toCourt, { x: 0.5, y: 0.9 }) },
+        { ...far, slot: 'far1', court: applyH(H.toCourt, { x: 0.5, y: 0.25 }) },
+      ]);
+      if (!sent && t >= 1.5) {
+        sent = true;
+        // the shuttle leaving the near player (lower in the picture) towards the far one
+        const points = Array.from({ length: 8 }, (_, k) => ({ x: 400 - k * 2, y: 330 - k * 12, t: 1.35 + k / 60 }));
+        session.onFlight({ id: 1, points, vx: -120, vy: -720, ended: false }, 800, 480);
+      }
+    }
+    expect(strokes.map((st) => [st.slot, st.source])).toEqual([['near1', 'shuttle']]);
+    expect(session.flightsSeen).toBe(1);
+  });
+});
 
 describe('strokes timed by sound', () => {
   it('credits each hit to the player who was swinging, at the time of the sound', () => {

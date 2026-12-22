@@ -101,7 +101,9 @@ export class PlayerAnalyzer {
     if (prev && (t <= prev.t || t - prev.t > CFG.stroke.maxGap)) this.reset();
     const last = this.lastSample;
 
-    const a = 0.6;
+    // Smoothing is for jitter between frames a thirtieth of a second apart; at a low frame rate
+    // it would only blur the swing, so it fades out as frames get further apart.
+    const a = last ? Math.min(1, 0.6 * Math.max(1, (t - last.t) / 0.034)) : 1;
     const w: LM[] = this.smooth
       ? p.world.map((q, i) => {
           const s = this.smooth![i];
@@ -119,7 +121,13 @@ export class PlayerAnalyzer {
     // Speed over a two-frame baseline: a real swing lasts several frames, while a
     // one-frame glitch in the pose model is halved. A wrist the model can't see
     // well (hidden behind the body or the net) is not trusted at all.
-    const ref = this.samples.length >= 2 ? this.samples[this.samples.length - 2] : last;
+    // The baseline is the latest sample at least a twentieth of a second old: two frames at 30 a
+    // second, one frame on a slow phone, so a slow frame rate does not average a swing away.
+    let ref = last;
+    for (let i = this.samples.length - 1; i >= 0; i--) {
+      ref = this.samples[i];
+      if (t - ref.t >= 0.05) break;
+    }
     const speed = (idx: number) => {
       if (!ref || (p.world[idx].visibility ?? 1) < CFG.stroke.minWristVisibility) return 0;
       return Math.hypot(w[idx].x - ref.w[idx].x, w[idx].y - ref.w[idx].y) / (t - ref.t);

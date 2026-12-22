@@ -1,3 +1,5 @@
+import { loadRecording } from '../videoRecorder';
+import { zip } from '../zip';
 import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
 import { cachedUser, deleteRemote } from '../api';
 import { loadSessions, removeSession } from '../storage';
@@ -81,6 +83,33 @@ export function summaryScreen(app: App, input: SummaryInput) {
     URL.revokeObjectURL(a.href);
   };
 
+  // The video stays on the phone that recorded it; here it is bundled with the data into one file.
+  const zipBtn = h('button', { type: 'button', hidden: true }, 'Download video + data (zip)');
+  // The video is still being written for a moment after the session ends, so look a few times.
+  const lookForVideo = (triesLeft: number): void => void loadRecording(saved.id).then((video) => {
+    if (!video) { if (triesLeft > 0) setTimeout(() => lookForVideo(triesLeft - 1), 1500); return; }
+    zipBtn.hidden = false;
+    zipBtn.onclick = async () => {
+      zipBtn.disabled = true;
+      zipBtn.textContent = 'Preparing…';
+      try {
+        const ext = video.type.includes('mp4') ? 'mp4' : 'webm';
+        const file = await zip([
+          { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
+          { name: `xdab-video-${saved.id}.${ext}`, data: video },
+        ]);
+        const a = h('a', { href: URL.createObjectURL(file), download: `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      } catch (e) {
+        error.textContent = `Could not prepare the download: ${(e as Error).message}`;
+      }
+      zipBtn.disabled = false;
+      zipBtn.textContent = 'Download video + data (zip)';
+    };
+  });
+  lookForVideo(8);
+
   const remove = async () => {
     if (!confirm('Delete this session and its notes? This cannot be undone.')) return;
     const local = loadSessions().find((s) => s.id === saved.id);
@@ -97,6 +126,8 @@ export function summaryScreen(app: App, input: SummaryInput) {
       h('header', { class: 'brand' },
         h('h1', {}, asCoach ? `${saved.owner!.name}: session` : 'Session summary'),
         h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.format} · ${fmtTime(sm.duration)}`),
+        sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
+        saved.info && h('p', { class: 'hint' }, `${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.hits} hits heard`),
         scoreLine && h('p', { class: 'final-score' }, `Score: ${scoreLine}`),
       ),
       h('section', { class: 'card' },
@@ -172,6 +203,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
       error,
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'primary', onclick: back }, asCoach ? 'Back to sessions' : 'Done'),
+        zipBtn,
         h('button', { type: 'button', onclick: exportJson }, 'Export data'),
         !asCoach && h('button', { type: 'button', class: 'danger', onclick: () => void remove() }, 'Delete session'),
       ),

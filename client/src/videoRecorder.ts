@@ -1,0 +1,71 @@
+/**
+ * Records the session's video (with the hall sound) on the phone, so it can be
+ * downloaded with the data afterwards. Recordings stay on this phone only; the
+ * newest few are kept and older ones are dropped to save space.
+ */
+const KEEP = 4;
+
+function db(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('xdab-video', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('videos', { keyPath: 'id' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+interface Stored { id: string; at: number; type: string; blob: Blob }
+
+async function store(id: string, blob: Blob) {
+  const d = await db();
+  await new Promise<void>((resolve, reject) => {
+    const tx = d.transaction('videos', 'readwrite');
+    const os = tx.objectStore('videos');
+    os.put({ id, at: Date.now(), type: blob.type, blob } satisfies Stored);
+    const all = os.getAll();
+    all.onsuccess = () => {
+      const old = (all.result as Stored[]).sort((a, b) => b.at - a.at).slice(KEEP);
+      old.forEach((o) => os.delete(o.id));
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function loadRecording(id: string): Promise<Blob | null> {
+  try {
+    const d = await db();
+    return await new Promise((resolve) => {
+      const req = d.transaction('videos').objectStore('videos').get(id);
+      req.onsuccess = () => resolve((req.result as Stored | undefined)?.blob ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch { return null; }
+}
+
+export interface Recording {
+  readonly active: boolean;
+  /** Stops and saves; resolves once the video is stored on the phone. */
+  stop(): Promise<void>;
+}
+
+export function startRecording(id: string, video: MediaStream | null, audio: MediaStream | null): Recording {
+  const none: Recording = { active: false, stop: async () => {} };
+  if (!video || typeof MediaRecorder === 'undefined') return none;
+  const tracks = [...video.getVideoTracks(), ...(audio?.getAudioTracks() ?? [])];
+  const type = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  let rec: MediaRecorder;
+  try {
+    rec = new MediaRecorder(new MediaStream(tracks), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 6_000_000 });
+  } catch { return none; }
+  const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise<void>((resolve) => {
+    rec.onstop = () => { void store(id, new Blob(chunks, { type: rec.mimeType || 'video/webm' })).then(resolve, () => resolve()); };
+  });
+  try { rec.start(2000); } catch { return none; }
+  return {
+    active: true,
+    stop() { if (rec.state !== 'inactive') rec.stop(); return done; },
+  };
+}
