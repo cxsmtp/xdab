@@ -2,7 +2,8 @@ import { CFG } from '../config';
 import { COURT_L, COURT_W, dist, NET_Y } from '../geometry';
 import type { StrokeLogEntry } from '../saved';
 import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEvent, StrokeType, Team, TrackedPose } from '../types';
-import { arm, heightAboveShoulders, inRange, kneeAngles, PlayerAnalyzer, type Sample } from './playerAnalyzer';
+import type { Hit } from '../audio/hits';
+import { arm, heightAboveShoulders, inRange, kneeAngles, PlayerAnalyzer, type Power, type RawStroke, type Sample } from './playerAnalyzer';
 import { ALL_RULE_LABELS, evaluateStroke, MOVEMENT_RULES } from './rules';
 
 export type PlayerKey = 'us1' | 'us2' | 'them1' | 'them2';
@@ -69,6 +70,12 @@ export class Session {
   private nextId = 1;
   private strokeRally = new Map<number, number>();
   private keyAtStroke = new Map<number, PlayerKey>();
+  /** When a hit was last heard; while hits keep coming they, not the swing, decide when a stroke happened. */
+  private lastHeardT: number | null = null;
+  /** Recent hit loudness per side of the court (the near side is closer to the mic, so louder). */
+  private levels: Record<Side, number[]> = { near: [], far: [] };
+  /** Hits heard that no tracked player could be matched to. */
+  unmatchedHits = 0;
 
   onStroke: (s: StrokeEvent) => void = () => {};
   onMovement: (f: FeedbackRecord) => void = () => {};
@@ -142,14 +149,8 @@ export class Session {
       const cy = Math.min(HEAT_ROWS - 1, Math.max(0, Math.floor((own.y - NET_Y) / CELL)));
       st.heat[cy * HEAT_COLS + cx]++;
 
-      if (raw && this.possible(raw.t, this.teamOf(p.slot))) {
-        const team = this.teamOf(p.slot);
-        const ev: StrokeEvent = {
-          id: this.nextId++, slot: p.slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
-          hand: raw.hand, peakSpeed: raw.peakSpeed, zone: raw.zone, court: raw.court, jump: raw.jump,
-          feedback: team === 'us' ? evaluateStroke(raw) : [],
-        };
-        this.recordStroke(ev);
+      if (raw && !this.hearing && this.possible(raw.t, this.teamOf(p.slot))) {
+        this.accept(p.slot, raw);
       }
     }
 
@@ -161,6 +162,67 @@ export class Session {
       }
     }
     if (this.rally && t - this.lastStrokeT > CFG.rally.gap) this.endRally();
+  }
+
+  private accept(slot: SlotId, raw: RawStroke, loud?: number) {
+    const team = this.teamOf(slot);
+    this.recordStroke({
+      id: this.nextId++, slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
+      hand: raw.hand, peakSpeed: raw.peakSpeed, zone: raw.zone, court: raw.court, jump: raw.jump,
+      ...(loud === undefined ? {} : { loud }),
+      feedback: team === 'us' ? evaluateStroke(raw) : [],
+    });
+  }
+
+  /** True while the microphone is hearing hits, so strokes are timed by sound. */
+  get hearing() {
+    return this.lastHeardT !== null && this.lastT - this.lastHeardT < CFG.audio.silentAfter;
+  }
+
+  /**
+   * A shuttle hit was heard. Who hit it is decided a moment later, once the
+   * follow-through has been seen: the player whose racket hand was moving
+   * fastest at that instant, given that the two sides must take turns.
+   */
+  onHit(hit: Hit) {
+    this.lastHeardT = Math.max(this.lastHeardT ?? hit.t, hit.t);
+    this.pending.push({ due: hit.t + CFG.stroke.followThrough + 0.06, run: () => this.resolveHit(hit) });
+  }
+
+  private resolveHit(hit: Hit) {
+    const c = CFG.audio;
+    const swings = [...this.analyzers]
+      .map(([slot, an]) => ({ slot, an, sw: an.swingNear(hit.t) }))
+      .filter((x) => x.sw && x.sw.speed >= c.minSwing)
+      .sort((a, b) => b.sw!.speed - a.sw!.speed);
+    const prev = this.strokes[this.strokes.length - 1];
+    const recent = prev && hit.t - prev.t < 1.5 ? prev : null;
+    let pick: (typeof swings)[number] | undefined = swings[0];
+    if (recent && pick && this.teamOf(pick.slot) === recent.team) {
+      // The sides take turns, so the same side again means either the wrong player was picked
+      // or the hit in between was missed. Prefer a swing from the other side; accept the same
+      // side only when its swing is far stronger and there was time for a missed hit in between.
+      const other = swings.find((x) => this.teamOf(x.slot) !== recent.team);
+      const roomForMissed = hit.t - recent.t >= CFG.audio.missedHitGap;
+      const clearSwing = pick.sw!.speed >= CFG.stroke.speedOn && (!other || pick.sw!.speed >= CFG.audio.missedHitRatio * other.sw!.speed);
+      if (!(roomForMissed && clearSwing)) pick = other;
+    }
+    if (recent && hit.t - recent.t < CFG.stroke.minBetweenHits) pick = undefined; // an echo of the same hit
+    if (!pick) {
+      this.unmatchedHits++;
+      // Play is clearly still going on even though nobody could be matched to this hit.
+      if (this.rally) this.lastStrokeT = Math.max(this.lastStrokeT, hit.t);
+      return;
+    }
+    const side = pick.an.side;
+    const usual = this.levels[side];
+    const median = usual.length >= 3 ? [...usual].sort((a, b) => a - b)[usual.length >> 1] : null;
+    const loud = median === null ? undefined : hit.level - median;
+    const power: Power | null = loud === undefined ? null : loud >= c.hardAbove ? 'hard' : loud <= c.softBelow ? 'soft' : 'normal';
+    usual.push(hit.level);
+    if (usual.length > 40) usual.shift();
+    const raw = pick.an.strokeAt(hit.t, this.rallyLive, power);
+    if (raw) this.accept(pick.slot, raw, loud === undefined ? undefined : Math.round(loud));
   }
 
   /**
@@ -294,6 +356,7 @@ export class Session {
         t: r1(s.t - t0), p: this.keyAtStroke.get(s.id) ?? this.keyOf(s.slot), r: this.strokeRally.get(s.id) ?? 0,
         type: s.type, side: s.side === 'forehand' ? 'f' : 'b', zone: s.zone, v: r1(s.peakSpeed),
         x: r1(s.court.x), y: r1(s.court.y),
+        ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
       };
     });

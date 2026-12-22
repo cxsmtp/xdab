@@ -70,6 +70,8 @@ export interface StrokeEvent {
   zone: Zone;
   court: Pt;
   jump: boolean;
+  /** Set when the stroke was triggered by a heard hit: its loudness in dB against that side's usual hit. */
+  loud?: number;
   feedback: Feedback[];
 }
 

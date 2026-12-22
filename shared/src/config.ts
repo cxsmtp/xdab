@@ -21,9 +21,51 @@ export const CFG = {
     /** One pair cannot hit twice within this time: the shuttle has to go over and come back. */
     minBetweenTeamHits: 0.45,
   },
+  audio: {
+    /** The band (Hz) where a shuttle hit is loud and voices and footsteps are not. */
+    bandLow: 2000,
+    bandHigh: 9000,
+    /** Loudness is measured in steps of this many seconds. */
+    step: 0.005,
+    /** How many steps of history set the background level (about 0.3 s). */
+    backgroundSteps: 64,
+    /** A hit must be this many times louder than the background just before it. */
+    minContrast: 3.0,
+    /** ...and at least this loud in absolute terms (dB, 0 = full scale). */
+    minLevel: -52,
+    floor: 1e-4,
+    /** After the threshold is crossed, look this long for the loudest point. */
+    peakWindow: 0.03,
+    /** Two hits cannot be closer than this. */
+    minGap: 0.18,
+    /** A disagreement this large (s) between the sample count and the caller's clock is a real jump. */
+    clockJump: 0.75,
+    /** The striker's swing peaks within this window around the sound. */
+    swingBefore: 0.2,
+    swingAfter: 0.1,
+    /** Sound and picture are never perfectly in step: contact is looked for this long around the sound. */
+    contactBefore: 0.08,
+    contactAfter: 0.12,
+    /** A sound with nobody swinging at least this fast (m/s) is not a stroke. */
+    minSwing: 1.2,
+    /**
+     * The sides take turns. The same side is credited twice in a row only if there was time for
+     * an unheard hit in between (seconds) and its swing was this many times faster than anyone's
+     * on the other side.
+     */
+    missedHitGap: 0.6,
+    missedHitRatio: 2,
+    /** Hits this many dB above / below the player's usual level count as hard / soft. */
+    hardAbove: 4,
+    softBelow: -5,
+    /** Without any hit heard for this long, fall back to detecting strokes from the swing alone. */
+    silentAfter: 20,
+  },
   classify: {
     /** Wrist height above the shoulder line, in torso lengths. */
     overheadHeight: 0.5,
+    /** Hand height in the wind-up (torso lengths above the shoulders) that means the arm was raised overhead. */
+    windUpHeight: 0.85,
     underHeight: -0.35,
     powerSpeed: 8.0,
     softSpeed: 5.0,

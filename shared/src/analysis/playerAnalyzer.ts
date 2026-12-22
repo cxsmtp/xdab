@@ -50,6 +50,9 @@ export const shoulderMid = (w: LM[]) => mid3(w[L.lShoulder], w[L.rShoulder]);
 /** Height of a landmark above the shoulder line, in torso lengths. */
 export const heightAboveShoulders = (s: Sample, idx: number) => (shoulderMid(s.w).y - s.w[idx].y) / s.torso;
 
+/** The same, but only when the pose model actually saw that landmark (otherwise very low). */
+const seenHeight = (s: Sample, idx: number) => ((s.w[idx].visibility ?? 1) >= CFG.stroke.minWristVisibility ? heightAboveShoulders(s, idx) : -9);
+
 export const inRange = (samples: Sample[], t0: number, t1: number) => samples.filter((s) => s.t >= t0 && s.t <= t1);
 
 const median = (xs: number[]) => {
@@ -64,6 +67,9 @@ export function zoneOf(side: Side, court: Pt): Zone {
 }
 
 type Phase = 'idle' | 'swing' | 'follow';
+
+/** How loud a hit was compared with the usual hits from that side of the court. */
+export type Power = 'hard' | 'normal' | 'soft';
 
 /**
  * Per-player kinematics and stroke detection. A stroke is a burst of
@@ -99,9 +105,9 @@ export class PlayerAnalyzer {
     const w: LM[] = this.smooth
       ? p.world.map((q, i) => {
           const s = this.smooth![i];
-          return { x: s.x + a * (q.x - s.x), y: s.y + a * (q.y - s.y), z: s.z + a * (q.z - s.z) };
+          return { x: s.x + a * (q.x - s.x), y: s.y + a * (q.y - s.y), z: s.z + a * (q.z - s.z), visibility: q.visibility };
         })
-      : p.world.map((q) => ({ x: q.x, y: q.y, z: q.z }));
+      : p.world.map((q) => ({ x: q.x, y: q.y, z: q.z, visibility: q.visibility }));
     this.smooth = w;
     const sc = this.smoothCourt;
     const court = sc ? { x: sc.x + 0.35 * (p.court.x - sc.x), y: sc.y + 0.35 * (p.court.y - sc.y) } : { ...p.court };
@@ -170,7 +176,7 @@ export class PlayerAnalyzer {
     if (s.t - this.peakT[hand] < c.followThrough) return null;
     this.phase = 'idle';
     this.lastStrokeT = this.peakT[hand];
-    return this.classify(hand);
+    return this.classify(hand, this.peakT[hand], this.peak[hand]);
   }
 
   private pickHand(): 'R' | 'L' {
@@ -183,16 +189,45 @@ export class PlayerAnalyzer {
     return hand;
   }
 
-  private classify(hand: 'R' | 'L'): RawStroke {
+  /** The fastest the racket hand moved around time `t`, or null if this player wasn't being tracked then. */
+  swingNear(t: number): { hand: 'R' | 'L'; speed: number; t: number } | null {
+    const c = CFG.audio;
+    const win = inRange(this.samples, t - c.swingBefore, t + c.swingAfter);
+    if (win.length < 2) return null;
+    let best: { hand: 'R' | 'L'; speed: number; t: number } | null = null;
+    for (const s of win) {
+      for (const hand of ['R', 'L'] as const) {
+        if (this.handedness !== 'auto' && this.handedness !== hand) continue;
+        const speed = hand === 'R' ? s.speedR : s.speedL;
+        if (!best || speed > best.speed) best = { hand, speed, t: s.t };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Describe the stroke this player made when a hit was heard at `hitT`.
+   * `power` says how loud the hit was compared with this side's usual hits.
+   */
+  strokeAt(hitT: number, rallyLive: boolean, power: Power | null): RawStroke | null {
+    const sw = this.swingNear(hitT);
+    if (!sw) return null;
+    this.rallyLiveAtStart = rallyLive;
+    if (this.handedness === 'auto') this.votes[sw.hand]++;
+    this.lastStrokeT = hitT;
+    this.phase = 'idle';
+    return this.classify(sw.hand, sw.t, sw.speed, hitT, power);
+  }
+
+  private classify(hand: 'R' | 'L', peakT: number, peakSpeed: number, contactT = peakT, power: Power | null = null): RawStroke {
     const k = CFG.classify;
-    const peakT = this.peakT[hand];
-    const peakSpeed = this.peak[hand];
     const win = inRange(this.samples, peakT - 0.6, peakT + CFG.stroke.followThrough + 0.05);
     const torso = median(win.map((x) => x.torso));
     const { wr, sh } = arm(hand);
 
-    const near = inRange(win, peakT - 0.1, peakT + 0.06);
-    const contact = near.reduce((b, x) => (Math.abs(x.t - peakT) < Math.abs(b.t - peakT) ? x : b), near[0] ?? win[win.length - 1]);
+    // With a heard hit the moment of contact is known; otherwise it is taken as the fastest point of the swing.
+    const near = contactT === peakT ? inRange(win, peakT - 0.1, peakT + 0.06) : inRange(win, contactT - CFG.audio.contactBefore, contactT + CFG.audio.contactAfter);
+    const contact = near.reduce((b, x) => (Math.abs(x.t - contactT) < Math.abs(b.t - contactT) ? x : b), near[0] ?? win[win.length - 1]);
     const hC = Math.max(...near.map((x) => heightAboveShoulders(x, wr)));
     const after = inRange(win, peakT, peakT + 0.3);
     const drop = hC - Math.min(...after.map((x) => heightAboveShoulders(x, wr)));
@@ -215,26 +250,40 @@ export class PlayerAnalyzer {
       .reduce((a, b) => a + b, 0);
     const side = lateral >= 0 ? 'forehand' : 'backhand';
 
-    const category: StrokeCategory = hC > k.overheadHeight ? 'overhead' : hC > k.underHeight ? 'side' : 'under';
+    // During a fast overhead swing the picture blurs and the pose model often loses the arm at
+    // the moment of contact. The arm is raised well before that, so a hand clearly above the
+    // head in the wind-up also marks an overhead stroke.
+    // Either hand counts: the free arm points up at the shuttle before a smash or clear.
+    const windUp = Math.max(
+      ...inRange(win, contactT - 0.35, contactT + CFG.audio.contactAfter).map((x) => Math.max(seenHeight(x, L.rWrist), seenHeight(x, L.lWrist))),
+      hC,
+    );
+    const category: StrokeCategory =
+      hC > k.overheadHeight || (windUp > k.windUpHeight && zone !== 'front') ? 'overhead' : hC > k.underHeight ? 'side' : 'under';
 
     const before = inRange(this.samples, peakT - 1.0, peakT - 0.2);
     const still = before.length >= 2 && dist(before[0].court, before[before.length - 1].court) < 0.5;
     const isServe = !this.rallyLiveAtStart && category !== 'overhead' && still;
 
+    // How hard it was hit: from the loudness of the hit when one was heard, otherwise from the swing speed.
+    const hard = power ? power === 'hard' : peakSpeed >= 0.8 * k.powerSpeed;
+    const soft = power ? power === 'soft' : peakSpeed < k.softSpeed;
     let type: StrokeType;
-    if (isServe) type = peakSpeed >= k.softSpeed + 1 ? 'serve-high' : 'serve-low';
+    if (isServe) type = (power ? !soft : peakSpeed >= k.softSpeed + 1) ? 'serve-high' : 'serve-low';
     else if (category === 'overhead') {
       if (zone === 'front') type = 'net-kill';
+      else if (power) type = hard && drop >= 0.6 * k.smashDrop ? 'smash' : soft ? 'drop' : 'clear';
       else if ((peakSpeed >= k.powerSpeed && drop >= k.smashDrop) || (peakSpeed >= 0.8 * k.powerSpeed && drop >= 1.25 * k.smashDrop)) type = 'smash';
-      else type = peakSpeed >= k.softSpeed ? 'clear' : 'drop';
+      else type = soft ? 'drop' : 'clear';
     } else if (category === 'side') {
-      type = peakSpeed >= 0.8 * k.powerSpeed ? 'drive' : zone === 'front' ? 'net-shot' : 'block';
+      type = hard ? 'drive' : zone === 'front' ? 'net-shot' : 'block';
     } else {
-      type = peakSpeed >= k.softSpeed + 0.5 ? 'lift' : zone === 'front' ? 'net-shot' : 'block';
+      const lifted = power ? !soft && (hard || zone !== 'front') : peakSpeed >= k.softSpeed + 0.5;
+      type = lifted ? 'lift' : zone === 'front' ? 'net-shot' : 'block';
     }
 
     return {
-      t: peakT, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump,
+      t: contactT, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump,
       window: { samples: win, peakT, hand, torso },
     };
   }

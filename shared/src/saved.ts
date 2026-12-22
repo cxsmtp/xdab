@@ -34,6 +34,8 @@ export interface StrokeLogEntry {
   /** Court position in metres. */
   x: number;
   y: number;
+  /** Loudness of the hit in dB against that side's usual hit, when the hit was heard. */
+  db?: number;
   /** Ids of the coaching rules that failed / passed on this stroke. */
   bad?: string[];
   ok?: string[];

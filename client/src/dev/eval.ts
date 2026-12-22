@@ -7,7 +7,7 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { PoseEngine } from '../pose/engine';
 import { PlayerFinder } from '../pose/finder';
-import { CFG, Session, SKELETON, Tracker, courtHomography, detectCourt, type Pt, type SessionSetup, type StrokeEvent } from '@xdab/shared';
+import { CFG, HitDetector, type Hit, Session, SKELETON, Tracker, courtHomography, detectCourt, type Pt, type SessionSetup, type StrokeEvent } from '@xdab/shared';
 
 export interface EvalOpts {
   url: string;
@@ -19,14 +19,30 @@ export interface EvalOpts {
   to?: number;
   numPoses?: number;
   cfg?: Record<string, Record<string, number>>;
+  /** Set false to ignore the soundtrack and detect strokes from the swing alone. */
+  audio?: boolean;
 }
 
 async function run(o: EvalOpts) {
   for (const [g, vals] of Object.entries(o.cfg ?? {})) Object.assign((CFG as never)[g], vals);
   const video = document.createElement('video');
   video.muted = true;
-  video.src = URL.createObjectURL(await (await fetch(o.url)).blob());
-  await new Promise((r) => (video.onloadeddata = r));
+  const blob = await (await fetch(o.url)).blob();
+  video.src = URL.createObjectURL(blob);
+  // The whole soundtrack is decoded up front and run through the same hit detector the live screen uses.
+  let hits: Hit[] = [];
+  if (o.audio !== false) {
+    try {
+      const actx = new OfflineAudioContext(1, 1, 44100);
+      const buf = await actx.decodeAudioData(await blob.arrayBuffer());
+      const det = new HitDetector(buf.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < ch.length; i += 2048) hits.push(...det.push(ch.subarray(i, i + 2048), i / buf.sampleRate));
+    } catch (e) { console.log('[eval] no soundtrack', String(e)); hits = []; }
+    console.log('[eval] hits heard', hits.length);
+  }
+  const allHits = [...hits];
+  if (video.readyState < 2) await new Promise((r) => (video.onloadeddata = r));
   const W = video.videoWidth, Hh = video.videoHeight;
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   canvas.width = W; canvas.height = Hh;
@@ -47,6 +63,8 @@ async function run(o: EvalOpts) {
     court = detectCourt(sc.getImageData(0, 0, small.width, small.height));
   }
   if (!court) return { error: 'no court', W, Hh };
+  console.log('[eval] court', court.confidence);
+  console.log('[eval] court', court.confidence);
   const H = courtHomography(court.corners)!;
 
   const engine = await PoseEngine.create(o.model ?? 'full', 'CPU');
@@ -60,13 +78,20 @@ async function run(o: EvalOpts) {
   const fps = o.fps ?? 30;
   const frames: { t: number; raw: number; slots: Record<string, [number, number]> }[] = [];
   const shots: Record<string, string> = {};
+  const poses: unknown[] = [];
   let i = 0;
   for (let t = from; t <= to; t += 1 / fps, i++) {
     await seek(t + 0.001);
     ctx.drawImage(video, 0, 0);
+    if (i % 60 === 0) console.log('[eval] frame', i);
+    if (i % 60 === 0) console.log('[eval] frame', i);
     const raw = engine.detect(video, finder);
     const tracked = tracker.update(raw, t);
+    while (hits.length && hits[0].t <= t) { const hh = hits.shift()!; if (hh.t >= from) session.onHit(hh); }
     session.onFrame(t, tracked);
+    const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+    const pack = (l: { x: number; y: number; z: number; visibility?: number }[]) => l.map((q) => [r4(q.x), r4(q.y), r4(q.z), r4(q.visibility ?? 1)]);
+    poses.push({ t, tracked: tracked.map((p) => ({ slot: p.slot, court: p.court, image: pack(p.image), world: pack(p.world) })) });
     const slots: Record<string, [number, number]> = {};
     for (const p of tracked) slots[p.slot] = [+p.court.x.toFixed(2), +p.court.y.toFixed(2)];
     frames.push({ t: +t.toFixed(3), raw: raw.length, slots });
@@ -92,7 +117,7 @@ async function run(o: EvalOpts) {
   }
   session.finishRally();
   engine.close();
-  return { W, Hh, court, strokes, frames, shots, summary: session.summary() };
+  return { poses, hits: allHits, unmatched: session.unmatchedHits, W, Hh, court, strokes, frames, shots, summary: session.summary() };
 }
 (window as never as { runEval: typeof run }).runEval = run;
 

@@ -1,6 +1,7 @@
 import { Session, topCue, type FeedbackRecord, type PlayerKey } from '@xdab/shared';
 import { courtHomography } from '@xdab/shared';
 import { describeStroke } from '@xdab/shared';
+import { listenToMic, listenToVideo, type HitListener } from '../audio/listener';
 import { PoseEngine } from '../pose/engine';
 import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
@@ -18,12 +19,15 @@ const COLOR: Record<Team, string> = { us: '#3ddc84', them: '#ffb454' };
 
 let cached: { key: string; engine: Promise<PoseEngine> } | null = null;
 
-/** Start loading the pose model (reused if the settings haven't changed). */
+/**
+ * Start loading the pose model (reused if the settings haven't changed).
+ * Adding ?cpu to the address runs it on the processor instead of the graphics chip, for troubleshooting.
+ */
 export function warmEngine(setup: SessionSetup): Promise<PoseEngine> {
   const key = setup.model;
   if (cached?.key !== key) {
     cached?.engine.then((e) => e.close(), () => {});
-    const engine = PoseEngine.create(setup.model);
+    const engine = PoseEngine.create(setup.model, new URLSearchParams(location.search).has('cpu') ? 'CPU' : undefined);
     cached = { key, engine };
     engine.catch(() => { if (cached?.engine === engine) cached = null; });
   }
@@ -62,6 +66,7 @@ export async function liveScreen(app: App) {
   // ---- HUD -----------------------------------------------------------------
   const scoreEl = h('div', { class: 'score' });
   const fpsEl = h('span', { class: 'fps' });
+  const micEl = h('span', { class: 'mic', title: 'Whether shuttle hits are being heard' });
   const notice = h('div', { class: 'notice', role: 'status' });
   const feedTitle = h('div', { class: 'feed-title' }, 'Waiting for the first stroke…');
   const feedChips = h('div', { class: 'chips' });
@@ -241,6 +246,8 @@ export async function liveScreen(app: App) {
       frames = 0; fpsMark = now;
       fpsEl.textContent = `${fps} fps`;
       fpsEl.classList.toggle('slow', fps < 15);
+      micEl.textContent = !ears?.active ? 'mic off' : session.hearing ? 'hearing hits' : 'listening';
+      micEl.classList.toggle('on', session.hearing);
     }
   };
 
@@ -253,9 +260,16 @@ export async function liveScreen(app: App) {
   document.addEventListener('visibilitychange', onVisible);
   void keepAwake();
 
+  // Strokes are timed by the sound of the hit when it can be heard; the swing alone is the fallback.
+  let ears: HitListener | null = null;
+  const onHit = (hit: Parameters<Session['onHit']>[0]) => session.onHit(hit);
+  if (app.source === 'file') ears = listenToVideo(video, onHit);
+  else void listenToMic(onHit).then((l) => { if (stopped) l.stop(); else ears = l; });
+
   function finish() {
     if (stopped) return;
     stopped = true;
+    ears?.stop();
     session.finishRally();
     document.removeEventListener('visibilitychange', onVisible);
     video.removeEventListener('ended', finish);
@@ -280,7 +294,7 @@ export async function liveScreen(app: App) {
   app.root.replaceChildren(
     h('div', { class: 'screen live' },
       stage.el,
-      h('div', { class: 'hud top' }, scoreEl, fpsEl),
+      h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl),
       notice,
       h('div', { class: 'hud bottom' },
         board && usBtn,

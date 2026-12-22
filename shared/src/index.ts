@@ -10,3 +10,4 @@ export * from './analysis/playerAnalyzer';
 export * from './analysis/rules';
 export * from './analysis/session';
 export * from './vision/courtDetect';
+export * from './audio/hits';

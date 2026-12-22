@@ -142,3 +142,6 @@ details summary { cursor: pointer; padding: 8px 0; color: var(--muted); }
 table.log { font-size: 0.85rem; white-space: nowrap; }
 table.log tr.opp td { color: var(--muted); }
 table.log td.bad { color: var(--bad); white-space: normal; min-width: 140px; }
+
+.mic { white-space: nowrap; background: rgba(0, 0, 0, 0.6); border-radius: 8px; padding: 2px 8px; font-size: 0.75rem; color: var(--muted); }
+.mic.on { color: var(--ok, #3ddc84); }
