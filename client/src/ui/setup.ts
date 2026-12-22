@@ -61,6 +61,8 @@ export function setupScreen(app: App) {
       } else {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot open the camera. Open the app over HTTPS in Safari or Chrome.');
         app.source = 'camera';
+        // The camera takes over the whole screen from here on, like a phone's own camera (the tap allows it).
+        void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
         app.stream = await openCamera();
         app.video.removeAttribute('src');
         app.video.srcObject = app.stream;

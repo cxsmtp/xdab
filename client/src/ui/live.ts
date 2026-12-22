@@ -11,7 +11,7 @@ import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
 import { Tracker } from '@xdab/shared';
 import { Scoreboard } from '@xdab/shared';
-import { syncAll } from '../api';
+import { cachedUser, syncAll } from '../api';
 import { saveSession } from '../storage';
 import type { Feedback, SavedSession, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '@xdab/shared';
 import { createStage, type App } from './app';
@@ -199,6 +199,32 @@ export async function liveScreen(app: App) {
   const pauseBtn = app.source === 'file'
     ? h('button', { type: 'button', onclick: () => { if (video.paused) void video.play(); else video.pause(); pauseBtn!.textContent = video.paused ? 'Resume' : 'Pause'; } }, 'Pause')
     : null;
+
+  // Admin only: say what is happening right now, so the recording can be checked against it later.
+  const marks: NonNullable<SavedSession['marks']> = [];
+  const tagPanel = h('div', { class: 'tags', hidden: true });
+  const tagNow = h('span', { class: 'fps' });
+  const current: Record<string, string> = {};
+  const TAGS: { kind: 'activity' | 'people' | 'stroke'; title: string; values: string[] }[] = [
+    { kind: 'activity', title: 'What is going on', values: ['Match', 'Rally', 'Hand feeding', 'Racket feeding', 'Single stroke', 'Footwork only', 'Break'] },
+    { kind: 'people', title: 'People on this court', values: ['1', '2', '3', '4', '5+'] },
+    { kind: 'stroke', title: 'Stroke being practised', values: ['Any', 'Smash', 'Tap smash', 'Drop', 'Clear', 'Net', 'Lift', 'Drive / flat', 'Defence', 'Serve'] },
+  ];
+  for (const g of TAGS) {
+    const row = h('div', { class: 'seg' });
+    for (const v of g.values) {
+      const b = h('button', { type: 'button', onclick: () => {
+        current[g.kind] = v;
+        marks.push({ t: session.elapsed, kind: g.kind, value: v });
+        row.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        tagNow.textContent = ['activity', 'people', 'stroke'].map((k) => current[k]).filter(Boolean).join(' · ');
+      } }, v);
+      row.append(b);
+    }
+    tagPanel.append(h('div', { class: 'tag-title' }, g.title), row);
+  }
+  tagPanel.append(h('button', { type: 'button', class: 'primary', onclick: () => (tagPanel.hidden = true) }, 'Done'));
+  const tagBtn = cachedUser()?.isAdmin ? h('button', { type: 'button', onclick: () => (tagPanel.hidden = !tagPanel.hidden) }, 'Tag') : null;
 
   const noteBtn = recordButton(
     '● Coach note',
@@ -423,6 +449,7 @@ export async function liveScreen(app: App) {
       flightLog: session.flightLog,
       flightPaths: session.flightPaths,
       moves: session.moveLog,
+      ...(marks.length ? { marks } : {}),
       // Frame times run on the page's own clock; this turns the first one into real time.
       ...(app.source === 'camera' && session.firstT !== null
         ? { clock: { start: Math.round(performance.timeOrigin + session.firstT * 1000), ...(videoBegan ? { video: videoBegan } : {}), zone: -new Date().getTimezoneOffset() } }
@@ -440,7 +467,8 @@ export async function liveScreen(app: App) {
   app.root.replaceChildren(
     h('div', { class: 'screen live' },
       stage.el,
-      h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl),
+      h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl, tagNow),
+      tagPanel,
       notice,
       h('div', { class: 'hud bottom' },
         board && usBtn,
@@ -451,6 +479,7 @@ export async function liveScreen(app: App) {
         board && undoBtn,
         h('button', { type: 'button', onclick: () => { session.swapEnds(); notice.textContent = `Ends swapped: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`; } }, 'Swap ends'),
         pauseBtn,
+        tagBtn,
         noteBtn,
         h('button', { type: 'button', class: 'danger', onclick: finish }, 'End'),
       ),

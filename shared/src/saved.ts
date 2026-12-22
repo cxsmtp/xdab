@@ -17,6 +17,8 @@ export interface SavedSession {
    * Both are milliseconds since 1970 (UTC) by the phone's clock; `zone` is the phone's offset from UTC in minutes.
    */
   clock?: { start: number; video?: number; zone: number };
+  /** What the admin said was happening, as it happened: seconds from start, what kind of tag, and its value. */
+  marks?: { t: number; kind: 'activity' | 'people' | 'stroke'; value: string }[];
   /** Each player's place on the court over time, by slot: t (s from start), x, y (m), repeated about four times a second. */
   moves?: Record<string, number[]>;
   /** Shuttle flights seen, one row each: start time (s), points, then start and end as shares of the picture (x0, y0, x1, y1). */

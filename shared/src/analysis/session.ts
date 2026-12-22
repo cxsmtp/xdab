@@ -89,6 +89,8 @@ export class Session {
   readonly moveLog: Record<string, number[]> = {};
   /** The clock reading at the session's first frame (same clock as the frame times), or null before it. */
   get firstT() { return this.startT; }
+  /** Seconds since the session's first frame. */
+  get elapsed() { return this.startT === null ? 0 : Math.round((this.lastT - this.startT) * 100) / 100; }
   flightsSeen = 0;
   private elsewhere = new Set<number>();
   /** Paths of the flights that counted: x, y, x, y… as shares of the picture. */

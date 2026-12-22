@@ -156,3 +156,14 @@ table.log td.bad { color: var(--bad); white-space: normal; min-width: 140px; }
 .code { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.15em; user-select: all; }
 a.button { display: inline-block; padding: 0.7rem 1rem; border-radius: 0.6rem; text-decoration: none; background: var(--accent, #2bb673); color: #04120c; font-weight: 600; }
 .card textarea, .card input[type='password'] { width: 100%; margin-top: 0.5rem; padding: 0.7rem; border-radius: 0.6rem; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: inherit; font: inherit; }
+
+/* ---- camera fills the screen; the controls sit on the picture ---- */
+.calib .stage { position: absolute; inset: 0; }
+.calib .bar { position: absolute; z-index: 3; top: 0; left: 0; right: 0; background: linear-gradient(rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0)); padding-bottom: 22px; }
+.calib .bar button { background: rgba(0, 0, 0, 0.6); }
+.calib .bar button.primary { background: var(--us); }
+.fps:empty { display: none; }
+.tags { position: absolute; z-index: 4; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; background: rgba(0, 0, 0, 0.86); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 80%; overflow: auto; }
+.tags[hidden] { display: none; }
+.tags .seg { flex-wrap: wrap; }
+.tag-title { font-size: 0.8rem; color: var(--muted); }

@@ -263,16 +263,16 @@ export function calibrateScreen(app: App) {
     if (!courtHomography(app.corners)) return;
     saveCorners(app.corners);
     // Fill the whole screen while playing (the tap on Start is what lets the browser allow it).
-    if (app.source === 'camera') void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    if (app.source === 'camera' && !document.fullscreenElement) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     rememberCamera(currentCameraId(app.stream));
     leave();
     app.go('live');
   });
 
   app.root.replaceChildren(
-    h('div', { class: 'screen' },
+    h('div', { class: 'screen calib' },
       h('div', { class: 'bar' },
-        h('button', { type: 'button', onclick: () => { leave(); app.releaseMedia(); app.go('setup'); } }, 'Back'),
+        h('button', { type: 'button', onclick: () => { leave(); app.releaseMedia(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); app.go('setup'); } }, 'Back'),
         h('div', { class: 'bar-text', 'aria-live': 'polite' }, title, hint),
         camBtn,
         turnBtn,
