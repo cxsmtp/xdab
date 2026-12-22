@@ -129,7 +129,9 @@ analysis on a recorded clip.
   people, joined into steady paths. A flight says which side hit and when, so
   it confirms a stroke, or finds one that made no sound and showed no clear
   swing; how it flew (high, fast, slow) refines the stroke type. On two phone
-  recordings it followed roughly a third of the shots. On phones that allow it
+  recordings it followed roughly a third of the shots. It adapts to the frame
+  rate (a loaded phone may deliver 20 uneven frames a second) and ignores spots
+  that keep producing sightings: shuttles lying on the floor, lights. On phones that allow it
   the frames are read in a background worker so none are missed.
 - Each session's video is kept on the phone (newest four) and can be downloaded
   with the data as one zip from the summary screen.

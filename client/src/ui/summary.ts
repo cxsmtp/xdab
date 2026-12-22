@@ -84,7 +84,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
   };
 
   // The video stays on the phone that recorded it; here it is bundled with the data into one file.
-  const zipBtn = h('button', { type: 'button', hidden: true }, 'Download video + data (zip)');
+  const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to Drive or phone');
   // The video is still being written for a moment after the session ends, so look a few times.
   const lookForVideo = (triesLeft: number): void => void loadRecording(saved.id).then((video) => {
     if (!video) { if (triesLeft > 0) setTimeout(() => lookForVideo(triesLeft - 1), 1500); return; }
@@ -98,14 +98,21 @@ export function summaryScreen(app: App, input: SummaryInput) {
           { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
           { name: `xdab-video-${saved.id}.${ext}`, data: video },
         ]);
-        const a = h('a', { href: URL.createObjectURL(file), download: `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip` });
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+        const name = `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip`;
+        // On a phone the share sheet can put the file straight into Google Drive; otherwise it is downloaded.
+        const shared = new File([file], name, { type: 'application/zip' });
+        if (navigator.canShare?.({ files: [shared] })) {
+          try { await navigator.share({ files: [shared], title: name }); } catch (e) { if ((e as Error).name !== 'AbortError') throw e; }
+        } else {
+          const a = h('a', { href: URL.createObjectURL(file), download: name });
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+        }
       } catch (e) {
         error.textContent = `Could not prepare the download: ${(e as Error).message}`;
       }
       zipBtn.disabled = false;
-      zipBtn.textContent = 'Download video + data (zip)';
+      zipBtn.textContent = 'Save video + data (zip) to Drive or phone';
     };
   });
   lookForVideo(8);

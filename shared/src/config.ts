@@ -47,11 +47,23 @@ export const CFG = {
     /** Speed limits for the first step of a path, pixels per second. */
     minSpeed: 150,
     maxSpeed: 2700,
+    maxSpeedSlow: 900,
     /** How far a point may be from where the path predicts: pixels, plus a share of the distance moved. */
     tolerance: 3,
     bend: 0.3,
     /** A path is dropped after this long without a point. */
     maxGap: 0.055,
+    /** At a low frame rate a path may wait up to this long for its next point (s). */
+    maxReach: 0.2,
+    /** Speed along a path is measured over at least this long (s), and a path starts from two sightings at least minStep apart. */
+    speedSpan: 0.045,
+    minStep: 0.012,
+    /** Allowance for frame times being off by this share of the frame interval. */
+    jitter: 0.25,
+    /** A spot that has held this many sightings lately is something lying still. A sighting counts after heatDelay and fades over heatLife (s). */
+    heatLimit: 6,
+    heatDelay: 0.35,
+    heatLife: 2,
     /** Points and pixels travelled before a path counts as a flight. */
     minPoints: 6,
     minTravel: 25,

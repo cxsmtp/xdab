@@ -19,6 +19,7 @@ self.onmessage = async (e: MessageEvent) => {
   const reader = m.readable.getReader();
   // Frames carry exact capture times; the first one ties them to the wall clock.
   let base: number | null = null;
+  let sinceStats = 0;
   while (running) {
     const { value: frame, done } = await reader.read();
     if (done || !frame) break;
@@ -27,7 +28,10 @@ self.onmessage = async (e: MessageEvent) => {
       const ts = frame.timestamp / 1000;
       if (base === null || Math.abs(base + ts - now) > 500) base = now - ts;
       const flights = eye.push(frame, frame.displayWidth, frame.displayHeight, turn, (base + ts) / 1000);
-      if (flights.length) (self as DedicatedWorkerGlobalScope).postMessage({ flights, width: eye.width, height: eye.height });
+      if (flights.length || ++sinceStats >= 45) {
+        sinceStats = 0;
+        (self as DedicatedWorkerGlobalScope).postMessage({ flights, width: eye.width, height: eye.height, stats: eye.stats() });
+      }
     } finally {
       frame.close();
     }

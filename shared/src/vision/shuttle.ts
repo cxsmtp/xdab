@@ -56,6 +56,7 @@ export class ShuttleTracker {
     this.cw = Math.ceil(w / 8);
     this.ch = Math.ceil(h / 8);
     this.cells = new Uint8Array(this.cw * this.ch);
+    this.heat = new Float32Array(this.cw * this.ch);
     this.stack = new Int32Array(4096);
     this.tmp = new Uint8Array(w * h);
   }
@@ -69,6 +70,8 @@ export class ShuttleTracker {
     const c = CFG.shuttle;
     const last = this.frames[this.frames.length - 1];
     if (last && (t <= last.t || t - last.t > c.maxFrameGap)) this.reset();
+    // Phones under load deliver frames unevenly and well below 60 a second; the limits follow the pace.
+    if (last) this.pace = this.pace ? this.pace * 0.9 + (t - last.t) * 0.1 : t - last.t;
     this.frames.push({ g: this.blur(gray), t });
     // The frame being judged sits between one about `spacing` seconds earlier and one as much later.
     const n = this.frames.length;
@@ -87,6 +90,7 @@ export class ShuttleTracker {
     this.doneT = cur.t;
     const cands = this.candidates(this.frames[before].g, cur.g, this.frames[n - 1].g, cur.t);
     this.lastCandidates = cands.length;
+    this.cool(cands, cur.t);
     // Dozens of candidates at once means the camera itself moved; nothing in such a frame can be trusted.
     if (cands.length > CFG.shuttle.maxCandidates) cands.length = 0;
     const out = this.link(cands, cur.t);
@@ -95,6 +99,28 @@ export class ShuttleTracker {
   }
 
   private doneT = -Infinity;
+  /** Typical time between frames lately (s). */
+  private pace = 0;
+  /** How often each 8-pixel cell has held a candidate lately: things that stay put. */
+  private heat: Float32Array;
+  /** Below about 40 frames a second the frame times cannot be trusted to the millisecond. */
+  private get slow(): boolean {
+    return this.pace > 0.025;
+  }
+  /** Frames judged and candidates kept so far (reported with the session, to show what the phone managed). */
+  judged = 0;
+  keptTotal = 0;
+  get framePace(): number {
+    return this.pace;
+  }
+  /** Longest wait for a path's next point (s). */
+  private get reach(): number {
+    return Math.min(CFG.shuttle.maxReach, Math.max(CFG.shuttle.maxGap, 2.6 * this.pace));
+  }
+  /** Points a path needs: about a tenth of a second of flight, never fewer than four. */
+  private get needed(): number {
+    return Math.max(4, Math.min(CFG.shuttle.minPoints, Math.round(0.1 / Math.max(this.pace, 1e-3)) + 1));
+  }
   /** Candidates found in the last frame judged (for tuning). */
   lastCandidates = 0;
 
@@ -116,6 +142,42 @@ export class ShuttleTracker {
     return out;
   }
 
+  /**
+   * Shuttles lying on the floor, lights and line ends flicker into view again and again at the
+   * same spot whenever the phone trembles. A flying shuttle crosses a spot once. So candidates
+   * in a spot that keeps producing them are dropped.
+   */
+  private cool(cands: ShuttlePoint[], t: number) {
+    const { heat, cw, ch } = this;
+    const c = CFG.shuttle;
+    const fade = Math.exp(-Math.max(0, t - this.heatT) / c.heatLife);
+    this.heatT = t;
+    for (let i = 0; i < heat.length; i++) heat[i] *= fade;
+    // Sightings only count against a spot a moment later, so a shuttle is never hidden by its own trail.
+    while (this.waiting.length && t - this.waiting[0].t >= c.heatDelay) heat[this.waiting.shift()!.k] += 1;
+    const cell = (p: ShuttlePoint) => Math.min(ch - 1, Math.floor(p.y / 8)) * cw + Math.min(cw - 1, Math.floor(p.x / 8));
+    let n = 0;
+    for (const p of cands) {
+      const k = cell(p), x = k % cw, y = (k - x) / cw;
+      this.waiting.push({ k, t });
+      // The spot itself counts in full and the spots around it by half (a trembling phone shifts things a little).
+      let sum = heat[k] / 2;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < cw && ny < ch) sum += heat[ny * cw + nx] / 2;
+      }
+      if (sum < c.heatLimit) cands[n++] = p;
+    }
+    cands.length = n;
+    this.lastKept = n;
+    this.judged++;
+    this.keptTotal += n;
+  }
+  private heatT = 0;
+  private waiting: { k: number; t: number }[] = [];
+  /** Candidates left after dropping the ones that stay put (for tuning). */
+  lastKept = 0;
+
   /** Finish every open path (end of a recording). */
   flush(): Flight[] {
     const out: Flight[] = [];
@@ -129,6 +191,9 @@ export class ShuttleTracker {
     this.tracks = [];
     this.prevCands = [];
     this.doneT = -Infinity;
+    this.pace = 0;
+    this.heat.fill(0);
+    this.waiting = [];
   }
 
   private candidates(a: Uint8Array, g: Uint8Array, b: Uint8Array, t: number): ShuttlePoint[] {
@@ -198,15 +263,18 @@ export class ShuttleTracker {
     const used = new Set<number>();
     const keep: Track[] = [];
     for (const tr of this.tracks) {
-      const a = tr.pts[tr.pts.length - 2], b = tr.pts[tr.pts.length - 1];
+      const b = tr.pts[tr.pts.length - 1];
+      // Frame times jitter on a busy phone, so speed is taken over a longer stretch of the path.
+      let a = tr.pts[tr.pts.length - 2];
+      for (let i = tr.pts.length - 2; i >= 0 && b.t - a.t < c.speedSpan; i--) a = tr.pts[i];
       const gap = t - b.t;
-      if (gap > c.maxGap) {
+      if (gap > this.reach) {
         if (this.good(tr)) out.push(this.flight(tr, true));
         continue;
       }
       const vx = (b.x - a.x) / (b.t - a.t), vy = (b.y - a.y) / (b.t - a.t);
       const px = b.x + vx * gap, py = b.y + vy * gap;
-      const tol = c.tolerance + c.bend * Math.hypot(vx, vy) * gap;
+      const tol = c.tolerance + Math.hypot(vx, vy) * (c.bend * gap + (this.slow ? c.jitter * this.pace : 0));
       let best = -1, bestE = tol;
       cands.forEach((p, j) => {
         if (used.has(j)) return;
@@ -228,9 +296,10 @@ export class ShuttleTracker {
       if (used.has(j)) return;
       for (const q of this.prevCands) {
         const dt = p.t - q.t;
-        if (dt <= 0) continue;
+        if (dt < c.minStep) continue;
         const speed = Math.hypot(p.x - q.x, p.y - q.y) / dt;
-        if (speed >= c.minSpeed && speed <= c.maxSpeed) {
+        // At a low frame rate a fast shuttle is a faint smear that is not picked up anyway; far-apart pairs are chance.
+        if (speed >= c.minSpeed && speed <= (this.slow ? c.maxSpeedSlow : c.maxSpeed)) {
           keep.push({ id: this.nextId++, pts: [q, p], announced: false });
           break;
         }
@@ -246,15 +315,16 @@ export class ShuttleTracker {
     const n = tr.pts.length;
     const a = tr.pts[0], b = tr.pts[n - 1];
     const travel = Math.hypot(b.x - a.x, b.y - a.y);
-    if (n < c.minPoints || travel < c.minTravel) return false;
+    if (n < this.needed || travel < c.minTravel) return false;
     // A shuttle slows down smoothly. Noise joined up by chance jumps about: its steps vary wildly
     // in speed, and it covers far more ground than it travels.
     const speeds: number[] = [];
     let path = 0;
-    for (let i = 1; i < n; i++) {
-      const d = Math.hypot(tr.pts[i].x - tr.pts[i - 1].x, tr.pts[i].y - tr.pts[i - 1].y);
-      path += d;
-      speeds.push(d / (tr.pts[i].t - tr.pts[i - 1].t));
+    for (let i = 1; i < n; i++) path += Math.hypot(tr.pts[i].x - tr.pts[i - 1].x, tr.pts[i].y - tr.pts[i - 1].y);
+    // Speeds over two steps at a time: single steps are too short to time on a busy phone.
+    const span = this.slow ? 2 : 1;
+    for (let i = span; i < n; i++) {
+      speeds.push(Math.hypot(tr.pts[i].x - tr.pts[i - span].x, tr.pts[i].y - tr.pts[i - span].y) / (tr.pts[i].t - tr.pts[i - span].t));
     }
     const sorted = [...speeds].sort((x, y) => x - y);
     const med = sorted[sorted.length >> 1];
@@ -263,7 +333,7 @@ export class ShuttleTracker {
   }
 
   private flight(tr: Track, ended: boolean): Flight {
-    const k = Math.min(tr.pts.length - 1, CFG.shuttle.minPoints - 1);
+    const k = Math.min(tr.pts.length - 1, this.needed - 1);
     const a = tr.pts[0], b = tr.pts[k];
     const dt = Math.max(1e-3, b.t - a.t);
     return { id: tr.id, points: tr.pts.slice(), vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt, ended };

@@ -10,7 +10,9 @@ export interface SavedSession {
   summary: SessionSummary;
   score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
   /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
-  info?: { fps: number; video: string; shuttle: string; flights: number; hits: number };
+  info?: { fps: number; video: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
+  /** Shuttle flights seen, one row each: start time (s), points, then start and end as shares of the picture (x0, y0, x1, y1). */
+  flightLog?: number[][];
   /** Every stroke of the session, one compact row each. */
   log?: StrokeLogEntry[];
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */

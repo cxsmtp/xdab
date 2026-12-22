@@ -1,6 +1,6 @@
 import type { Flight } from '@xdab/shared';
 import type { Turn } from '../frame';
-import { ShuttleEye } from './core';
+import { ShuttleEye, type EyeStats } from './core';
 
 export interface ShuttleWatcher {
   /** 'background' sees every camera frame; 'page' only sees frames the page has time for. */
@@ -9,6 +9,7 @@ export interface ShuttleWatcher {
   /** For 'page' mode: call on every video frame with that frame's time. */
   frame(video: HTMLVideoElement, t: number): void;
   stop(): void;
+  stats(): EyeStats;
 }
 
 type OnFlight = (f: Flight, width: number, height: number) => void;
@@ -27,7 +28,9 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
       const clone = track.clone();
       const readable = new P({ track: clone }).readable;
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number }>) => {
+      let stats: EyeStats = { frames: 0, fps: 0, cands: 0 };
+      worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number; stats?: EyeStats }>) => {
+        if (e.data.stats) stats = e.data.stats;
         for (const f of e.data.flights) {
           // Wall-clock seconds to the page's own clock.
           const shift = performance.timeOrigin / 1000;
@@ -35,11 +38,14 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
           onFlight(f, e.data.width, e.data.height);
         }
       };
+      worker.onerror = (e) => console.warn('shuttle watcher:', e.message);
+      worker.onmessageerror = () => console.warn('shuttle watcher: unreadable message');
       worker.postMessage({ type: 'start', readable, turn }, [readable as unknown as Transferable]);
       return {
         mode: 'background',
         setTurn: (t) => worker.postMessage({ type: 'turn', turn: t }),
         frame() {},
+        stats: () => stats,
         stop() { worker.postMessage({ type: 'stop' }); clone.stop(); setTimeout(() => worker.terminate(), 300); },
       };
     } catch { /* fall through to reading frames on the page */ }
@@ -53,5 +59,6 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
       for (const f of eye.push(video, video.videoWidth, video.videoHeight, current, t)) onFlight(f, eye.width, eye.height);
     },
     stop() {},
+    stats: () => eye.stats(),
   };
 }

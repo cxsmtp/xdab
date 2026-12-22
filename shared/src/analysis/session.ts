@@ -84,6 +84,8 @@ export class Session {
   unmatchedHits = 0;
   /** Shuttle flights followed so far. */
   flightsSeen = 0;
+  /** Every finished flight, compact, for the saved session (at most 400). */
+  readonly flightLog: number[][] = [];
   private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent }[] = [];
   /** Where each side's player was last seen in the picture (0..1), and their torso height there. */
   private sideSeen: { near?: { x: number; y: number; torso: number }; far?: { x: number; y: number; torso: number } } = {};
@@ -275,6 +277,11 @@ export class Session {
    */
   onFlight(f: Flight, width: number, height: number) {
     const c = CFG.shuttle;
+    if (f.ended && this.flightLog.length < 400 && this.startT !== null) {
+      const p = f.points[0], q = f.points[f.points.length - 1];
+      const r = (v: number) => Math.round(v * 1000) / 1000;
+      this.flightLog.push([Math.round((p.t - this.startT) * 100) / 100, f.points.length, r(p.x / width), r(p.y / height), r(q.x / width), r(q.y / height)]);
+    }
     let rec = this.flights.find((x) => x.id === f.id);
     if (!rec) {
       const p0 = f.points[0];

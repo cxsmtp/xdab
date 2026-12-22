@@ -363,8 +363,9 @@ export async function liveScreen(app: App) {
       info: {
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
-        shuttle: eyes.mode, flights: session.flightsSeen, hits: hitsHeard,
+        shuttle: eyes.mode, flights: session.flightsSeen, hits: hitsHeard, eye: eyes.stats(),
       },
+      flightLog: session.flightLog,
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };

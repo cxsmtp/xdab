@@ -1,6 +1,8 @@
 import { CFG, ShuttleTracker, type Flight } from '@xdab/shared';
 import type { Turn } from '../frame';
 
+export interface EyeStats { frames: number; fps: number; cands: number }
+
 /**
  * Turns pictures into shuttle flights. Shared by the page and the background worker:
  * draws each frame small and upright, makes it grey, and feeds the tracker.
@@ -12,6 +14,12 @@ export class ShuttleEye {
   private gray = new Uint8Array(0);
   width = 0;
   height = 0;
+
+  /** What the watcher managed: frames judged, frames a second, and candidates kept per frame. */
+  stats(): EyeStats {
+    const t = this.tracker;
+    return { frames: t?.judged ?? 0, fps: t && t.framePace ? Math.round(10 / t.framePace) / 10 : 0, cands: t && t.judged ? Math.round((10 * t.keptTotal) / t.judged) / 10 : 0 };
+  }
 
   constructor() {
     this.canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : document.createElement('canvas');
