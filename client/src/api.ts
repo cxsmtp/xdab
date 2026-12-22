@@ -87,7 +87,8 @@ export const createProfile = (email: string, name: string, isCoach: boolean, han
  */
 export const signInAvailable = () => localStorage.getItem('xdab.signin') !== 'off';
 export async function checkSignIn(): Promise<boolean> {
-  const r = await request<{ ok: boolean; mail: boolean; devCodes?: boolean; driveClient?: string | null }>('GET', 'health');
+  const r = await request<{ ok: boolean; mail: boolean; devCodes?: boolean; driveClient?: string | null; videoStore?: boolean }>('GET', 'health');
+  if (r.ok) localStorage.setItem('xdab.videostore', r.data.videoStore ? 'on' : 'off');
   if (r.ok) setDriveClient(r.data.driveClient);
   if (r.ok) localStorage.setItem('xdab.signin', r.data.mail || r.data.devCodes ? 'on' : 'off');
   return signInAvailable();
@@ -159,6 +160,8 @@ async function doSync() {
 // ---- session video -----------------------------------------------------------
 const PIECE = 4 * 1024 * 1024;
 const VIDEO_DONE = 'xdab.video.done';
+/** Whether the server keeps session videos at all (off unless its owner has given it space). */
+export const serverKeepsVideo = () => localStorage.getItem('xdab.videostore') === 'on';
 export const videoStored = (id: string) => (localStorage.getItem(VIDEO_DONE) ?? '').split(',').includes(id);
 export const remoteVideo = (id: string) => request<{ size: number; done: boolean }>('GET', `sessions/${id}/video/have`);
 

@@ -33,7 +33,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VIDEO_DIR = join(DATA_DIR, 'video');
 const MAX_VIDEO = 1024 * 1024 * 1024;
 const MAX_VIDEO_CHUNK = 9 * 1024 * 1024;
-const VIDEO_STORE = Number(process.env.VIDEO_STORE_GB ?? 8) * 1024 * 1024 * 1024;
+const VIDEO_STORE = Number(process.env.VIDEO_STORE_GB ?? 0) * 1024 * 1024 * 1024;
 const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
 const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
@@ -164,7 +164,7 @@ const route = (method: string, path: string, handler: Handler) =>
   routes.push({ method, path: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler });
 
 // The Google client ID is public by design (it names the app to Google); it lets phones upload to their own Drive.
-route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1', driveClient: process.env.GOOGLE_CLIENT_ID || null }));
+route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1', driveClient: process.env.GOOGLE_CLIENT_ID || null, videoStore: VIDEO_STORE > 0 }));
 
 route('POST', 'auth/request', async (req) => {
   const body = await readJson(req);
@@ -371,6 +371,7 @@ route('PUT', 'sessions/:id/video', async (req, _res, [id], url) => {
   const s = readableSession(user, id);
   if (s.user_id !== user.id && !looksAfter(user, s.user_id as string)) fail(403, 'only the phone that recorded the session can add its video');
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (VIDEO_STORE <= 0) fail(403, 'this server does not keep videos');
   if (!VIDEO_TYPES[type]) fail(415, 'unsupported video type');
   const at = Number(url.searchParams.get('at')), total = Number(url.searchParams.get('total'));
   if (!Number.isInteger(at) || !Number.isInteger(total) || at < 0 || total <= 0 || total > MAX_VIDEO) fail(400, 'bad position or size');

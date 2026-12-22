@@ -2,7 +2,7 @@ import { driveOn, driveSent, sendToDrive } from '../drive';
 import { loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
 import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, deleteRemote, fetchVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
+import { cachedUser, deleteRemote, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
@@ -103,7 +103,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
   // Every session's video is sent to the XDab server by itself, where the player, coach and admin can get it.
   const keepOnServer = async (video: Blob, triesLeft: number): Promise<void> => {
     retryBtn.hidden = true;
-    if (!getToken()) return;
+    if (!getToken() || !serverKeepsVideo()) return;
     if (videoStored(saved.id)) return void (serverNote.textContent = 'Video saved to XDab.');
     // The session's data has to arrive first; it is sent in the background.
     if (!loadSessions().find((s) => s.id === saved.id)?.synced) {
