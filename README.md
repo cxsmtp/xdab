@@ -115,12 +115,17 @@ analysis on a recorded clip.
 - Players are found by zooming into each court half and then following each
   player with a close crop, so far-side players are tracked too. A player hidden
   behind a partner or lying on the floor is still lost for those frames.
-- Strokes are timed by the sound of the hit when the microphone can hear it
-  (`shared/src/audio/hits.ts`: a band-pass filter, a running median and a
-  threshold). Each hit is credited to the player whose racket hand was moving
-  fastest at that moment, given that the two sides take turns, and its loudness
-  against that side's usual hit separates hard strokes from soft ones. With no
-  hits heard (music, a silent video, mic refused) the swing alone is used.
+- Strokes are found by sound and by sight together (`shared/src/audio/hits.ts`
+  for the sound: a band-pass filter, a running median and a threshold). A clear
+  click is credited to the player whose racket hand was moving fastest at that
+  moment; a faint click counts only when a swing goes with it; a full swing
+  with no sound at all still counts when it is that side's turn. Loudness
+  against that side's usual hit separates hard strokes from soft ones. Each
+  stroke in the saved log says whether it was heard or only seen.
+- The racket hand can be set on a profile and per player (opponents too) at
+  set-up; "Auto" works it out from play.
+- The shuttle itself is not tracked. A frame-differencing probe on broadcast
+  footage mostly picked up arms and rackets, not the shuttle.
 - Measured on one 15-second broadcast clip of elite doubles with clean sound
   (`client/eval.html` is the frame-by-frame harness): 23 hits heard, 17 credited
   to a player. Of 12 checked by eye, 8 went to the right side, 2 were wrong or

@@ -76,6 +76,8 @@ export class Session {
   private levels: Record<Side, number[]> = { near: [], far: [] };
   /** Hits heard that no tracked player could be matched to. */
   unmatchedHits = 0;
+  /** Times of recent sounds, clear or faint. */
+  private heard: number[] = [];
 
   onStroke: (s: StrokeEvent) => void = () => {};
   onMovement: (f: FeedbackRecord) => void = () => {};
@@ -89,7 +91,7 @@ export class Session {
     this.analyzers.clear();
     for (const slot of SLOTS) {
       const idx = Number(slot.slice(-1)) - 1;
-      const hand = this.teamOf(slot) === 'us' ? this.setup.usHands[idx] ?? 'auto' : 'auto';
+      const hand = (this.teamOf(slot) === 'us' ? this.setup.usHands : this.setup.themHands ?? [])[idx] ?? 'auto';
       this.analyzers.set(slot, new PlayerAnalyzer(sideOf(slot), hand));
     }
   }
@@ -149,8 +151,15 @@ export class Session {
       const cy = Math.min(HEAT_ROWS - 1, Math.max(0, Math.floor((own.y - NET_Y) / CELL)));
       st.heat[cy * HEAT_COLS + cx]++;
 
-      if (raw && !this.hearing && this.possible(raw.t, this.teamOf(p.slot))) {
-        this.accept(p.slot, raw);
+      // A swing that was seen. With no hits being heard it stands on its own. While hits are being
+      // heard, a swing that goes with a heard hit is left to that hit; one with no sound at all
+      // still counts if it was clearly a full swing, because a noisy hall can drown a hit out.
+      if (raw && this.possible(raw.t, this.teamOf(p.slot))) {
+        const c = CFG.stroke;
+        const heardIt = this.heard.some((ht) => Math.abs(ht - raw.t) <= c.sameAsHit);
+        const lastOne = this.strokes[this.strokes.length - 1];
+        const theirTurn = !lastOne || lastOne.team !== this.teamOf(p.slot) || raw.t - lastOne.t > CFG.rally.gap;
+        if (!this.hearing || (!heardIt && theirTurn && raw.peakSpeed >= c.seenOnlyPeak)) this.accept(p.slot, raw, 'seen');
       }
     }
 
@@ -164,11 +173,12 @@ export class Session {
     if (this.rally && t - this.lastStrokeT > CFG.rally.gap) this.endRally();
   }
 
-  private accept(slot: SlotId, raw: RawStroke, loud?: number) {
+  private accept(slot: SlotId, raw: RawStroke, source: 'heard' | 'seen', loud?: number) {
     const team = this.teamOf(slot);
     this.recordStroke({
       id: this.nextId++, slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
       hand: raw.hand, peakSpeed: raw.peakSpeed, zone: raw.zone, court: raw.court, jump: raw.jump,
+      source,
       ...(loud === undefined ? {} : { loud }),
       feedback: team === 'us' ? evaluateStroke(raw) : [],
     });
@@ -185,15 +195,19 @@ export class Session {
    * fastest at that instant, given that the two sides must take turns.
    */
   onHit(hit: Hit) {
-    this.lastHeardT = Math.max(this.lastHeardT ?? hit.t, hit.t);
+    this.heard.push(hit.t);
+    if (this.heard.length > 40) this.heard.shift();
+    // Only a clear click shows the mic can hear play; faint ones may be anything.
+    if (hit.contrast >= CFG.audio.minContrast) this.lastHeardT = Math.max(this.lastHeardT ?? hit.t, hit.t);
     this.pending.push({ due: hit.t + CFG.stroke.followThrough + 0.06, run: () => this.resolveHit(hit) });
   }
 
   private resolveHit(hit: Hit) {
     const c = CFG.audio;
+    const faint = hit.contrast < c.minContrast;
     const swings = [...this.analyzers]
       .map(([slot, an]) => ({ slot, an, sw: an.swingNear(hit.t) }))
-      .filter((x) => x.sw && x.sw.speed >= c.minSwing)
+      .filter((x) => x.sw && x.sw.speed >= (faint ? c.weakSwing : c.minSwing))
       .sort((a, b) => b.sw!.speed - a.sw!.speed);
     const prev = this.strokes[this.strokes.length - 1];
     const recent = prev && hit.t - prev.t < 1.5 ? prev : null;
@@ -209,6 +223,7 @@ export class Session {
     }
     if (recent && hit.t - recent.t < CFG.stroke.minBetweenHits) pick = undefined; // an echo of the same hit
     if (!pick) {
+      if (faint) return; // a faint sound with no swing is just noise
       this.unmatchedHits++;
       // Play is clearly still going on even though nobody could be matched to this hit.
       if (this.rally) this.lastStrokeT = Math.max(this.lastStrokeT, hit.t);
@@ -222,7 +237,7 @@ export class Session {
     usual.push(hit.level);
     if (usual.length > 40) usual.shift();
     const raw = pick.an.strokeAt(hit.t, this.rallyLive, power);
-    if (raw) this.accept(pick.slot, raw, loud === undefined ? undefined : Math.round(loud));
+    if (raw) this.accept(pick.slot, raw, 'heard', loud === undefined ? undefined : Math.round(loud));
   }
 
   /**
@@ -356,6 +371,8 @@ export class Session {
         t: r1(s.t - t0), p: this.keyAtStroke.get(s.id) ?? this.keyOf(s.slot), r: this.strokeRally.get(s.id) ?? 0,
         type: s.type, side: s.side === 'forehand' ? 'f' : 'b', zone: s.zone, v: r1(s.peakSpeed),
         x: r1(s.court.x), y: r1(s.court.y),
+        hand: s.hand,
+        ...(s.source ? { src: s.source === 'heard' ? 'h' as const : 's' as const } : {}),
         ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
       };

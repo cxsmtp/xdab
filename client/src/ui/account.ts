@@ -79,6 +79,9 @@ function profile(app: App, user: User, welcome = false, message = '') {
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', maxLength: 60, value: user.name, placeholder: 'Your name', autocomplete: 'name', 'aria-label': 'Your name' });
   const coachToggle = h('input', { type: 'checkbox', checked: user.isCoach });
+  const hand = h('select', { 'aria-label': 'Racket hand' },
+    ([['auto', 'Work it out from play'], ['R', 'Right-handed'], ['L', 'Left-handed']] as const)
+      .map(([value, label]) => h('option', { value, selected: (user.hand ?? 'auto') === value }, label)));
   const coachBox = h('div', { class: 'field' });
 
   const apply = async (patch: Parameters<typeof updateProfile>[0], done: string) => {
@@ -124,12 +127,13 @@ function profile(app: App, user: User, welcome = false, message = '') {
         e.preventDefault();
         const n = name.value.trim();
         if (!n) return void (error.textContent = 'Please enter your name.');
-        void apply({ name: n, isCoach: coachToggle.checked }, 'Saved.');
+        void apply({ name: n, isCoach: coachToggle.checked, hand: hand.value as 'R' | 'L' | 'auto' }, 'Saved.');
       },
     },
       h('h2', {}, 'About you'),
       h('p', { class: 'hint' }, user.email),
       name,
+      h('label', { class: 'field' }, h('span', {}, 'Racket hand'), hand),
       h('label', { class: 'toggle' }, coachToggle, h('span', {}, 'I am a coach (players can choose me and share their sessions)')),
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary' }, 'Save')),
       error, status,

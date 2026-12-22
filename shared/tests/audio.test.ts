@@ -68,13 +68,16 @@ const FPS = 30;
 const setup: SessionSetup = { mode: 'practice', format: 'singles', usNames: [], themNames: [], usHands: ['R'], voice: false, model: 'lite' };
 
 /** One player per side; each swings at the times given. Hits are heard at `hits`. */
-function play(seconds: number, nearSwings: number[], farSwings: number[], hits: Hit[], arm = (t: number, at: number): ArmPose => ({ phi: sweep(t, at, 0.25, 100, -100), reach: 0.6 })) {
+// A full swing down, then the arm comes back up slowly enough not to look like another swing.
+const swing = (t: number, at: number): ArmPose => ({ phi: t < at + 0.4 ? sweep(t, at, 0.25, 100, -100) : sweep(t, at + 0.4, 1.2, -100, 100), reach: 0.6 });
+
+function play(seconds: number, nearSwings: number[], farSwings: number[], hits: Hit[], arm = swing) {
   const session = new Session(setup);
   const strokes: StrokeEvent[] = [];
   session.onStroke = (s) => strokes.push(s);
   const queue = [...hits].sort((a, b) => a.t - b.t);
   const pose = (t: number, swings: number[], slot: 'near1' | 'far1', feetY: number): TrackedPose => {
-    const at = swings.find((s) => t >= s - 0.3 && t < s + 0.7);
+    const at = [...swings].reverse().find((s) => t >= s - 0.3);
     const p = figure(0.5, feetY, slot === 'near1' ? 0.25 : 0.12, at === undefined ? { phi: 100, reach: 0.6 } : arm(t, at - 0.12));
     return { ...p, slot, court: applyH(H.toCourt, { x: 0.5, y: feetY }) };
   };
@@ -94,11 +97,19 @@ describe('strokes timed by sound', () => {
     expect(session.unmatchedHits).toBe(0);
   });
 
-  it('does not invent a stroke from a swing nobody heard, or from a sound nobody swung at', () => {
-    // near swings at 1 (heard) and 3 (a practice swing, silent); a stray click at 4.5 with everyone standing still
+  it('counts a clear swing the mic missed, but not a sound nobody swung at', () => {
+    // near swings at 1 (heard) and 3 (hit drowned out by noise); a stray click at 4.5 with everyone standing still
     const { strokes, session } = play(6, [1, 3], [2], [hit(1), hit(2), hit(4.5)]);
-    expect(strokes.map((s) => s.slot)).toEqual(['near1', 'far1']);
+    expect(strokes.map((s) => [s.slot, s.source])).toEqual([['near1', 'heard'], ['far1', 'heard'], ['near1', 'seen']]);
     expect(session.unmatchedHits).toBe(1);
+  });
+
+  it('counts a faint click only when a swing goes with it', () => {
+    const faint = (t: number): Hit => ({ t, contrast: 2.2, level: -46 });
+    // near's hit at 3 is faint (a soft drop); another faint click at 4.5 has no swing with it
+    const { strokes, session } = play(6, [1, 3], [2], [hit(1), hit(2), faint(3), faint(4.5)]);
+    expect(strokes.map((s) => [s.slot, s.source, +s.t.toFixed(1)])).toEqual([['near1', 'heard', 1], ['far1', 'heard', 2], ['near1', 'heard', 3]]);
+    expect(session.unmatchedHits).toBe(0);
   });
 
   it('treats a second sound straight after a hit as an echo', () => {

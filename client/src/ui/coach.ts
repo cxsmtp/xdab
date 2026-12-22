@@ -26,13 +26,15 @@ export async function coachScreen(app: App, player?: PlayerListItem) {
       const email = h('input', { type: 'email', placeholder: 'Their email', 'aria-label': 'Email of the new player', required: true });
       const name = h('input', { type: 'text', maxLength: 60, placeholder: 'Their name', 'aria-label': 'Name of the new player', required: true });
       const isCoach = h('input', { type: 'checkbox' });
+      const hand = h('select', { 'aria-label': 'Racket hand' },
+        h('option', { value: 'auto' }, 'Racket hand: not known'), h('option', { value: 'R' }, 'Right-handed'), h('option', { value: 'L' }, 'Left-handed'));
       const msg = h('p', { class: 'hint', role: 'status' });
       adder.replaceChildren(
         h('form', {
           class: 'card',
           onsubmit: async (e: Event) => {
             e.preventDefault();
-            const r = await createProfile(email.value.trim(), name.value.trim(), isCoach.checked);
+            const r = await createProfile(email.value.trim(), name.value.trim(), isCoach.checked, hand.value as 'R' | 'L' | 'auto');
             if (!r.ok) return void (msg.textContent = r.error);
             void coachScreen(app).then(() => {
               const m = app.root.querySelector('[data-added]');
@@ -43,6 +45,7 @@ export async function coachScreen(app: App, player?: PlayerListItem) {
           h('h2', {}, 'Add a player'),
           h('p', { class: 'hint' }, 'Create a profile for someone. You can record sessions for them straight away; they see everything when they sign in with this email.'),
           email, name,
+          hand,
           h('label', { class: 'toggle' }, isCoach, h('span', {}, 'This person is a coach')),
           h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary' }, 'Create profile')),
           msg, h('p', { class: 'hint', role: 'status', 'data-added': '1' }),

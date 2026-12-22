@@ -68,5 +68,8 @@ export function openDb(dataDir: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS notes_session ON notes(session_id, created_at);
   `);
+  // Added after the first release: the racket hand saved on a profile.
+  const cols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'hand')) db.exec("ALTER TABLE users ADD COLUMN hand TEXT NOT NULL DEFAULT 'auto'");
   return db;
 }

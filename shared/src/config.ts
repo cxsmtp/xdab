@@ -14,6 +14,13 @@ export const CFG = {
     refractory: 0.45,
     /** Tracking gap after which a half-detected swing is discarded. */
     maxGap: 0.3,
+    /**
+     * While hits are being heard, a swing with no sound still counts as a stroke if the
+     * racket hand reached this speed (m/s): the mic can miss a hit in a noisy hall.
+     */
+    seenOnlyPeak: 5.0,
+    /** A swing this close (s) to a heard hit is that hit, not a second stroke. */
+    sameAsHit: 0.3,
     /** Below this the pose model is guessing where the wrist is. */
     minWristVisibility: 0.5,
     /** The shuttle cannot be hit twice within this time by anyone (flight time across the net). */
@@ -31,6 +38,10 @@ export const CFG = {
     backgroundSteps: 64,
     /** A hit must be this many times louder than the background just before it. */
     minContrast: 3.0,
+    /** Fainter clicks than that are still reported, but only count when a swing is seen at the same moment. */
+    weakContrast: 1.8,
+    /** Racket-hand speed (m/s) that must go with a faint click. */
+    weakSwing: 2.0,
     /** ...and at least this loud in absolute terms (dB, 0 = full scale). */
     minLevel: -52,
     floor: 1e-4,

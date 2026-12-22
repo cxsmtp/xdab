@@ -12,6 +12,14 @@ export function setupScreen(app: App) {
   const error = h('p', { class: 'error', role: 'alert' });
   const players = h('div', { class: 'players' });
 
+  const hands = (team: 'us' | 'them') => (team === 'us' ? s.usHands : (s.themHands ??= ['auto', 'auto']));
+  // The first player on your side is whoever the session is for: use the hand saved on their profile.
+  const useProfileHand = (hand?: Handedness) => {
+    if (!hand || hand === 'auto' || s.usHands[0] === hand) return;
+    s.usHands[0] = hand;
+    renderPlayers();
+  };
+
   const renderPlayers = () => {
     const n = s.format === 'singles' ? 1 : 2;
     const row = (team: 'us' | 'them', i: number) => {
@@ -23,12 +31,11 @@ export function setupScreen(app: App) {
           'aria-label': team === 'us' ? `Your player ${i + 1} name` : `Opponent ${i + 1} name`,
           oninput: (e: Event) => (names[i] = (e.target as HTMLInputElement).value.trim()),
         }),
-        team === 'us' &&
-          segmented<Handedness>(
-            [{ value: 'auto', label: 'Auto' }, { value: 'R', label: 'Right' }, { value: 'L', label: 'Left' }],
-            s.usHands[i] ?? 'auto',
-            (v) => (s.usHands[i] = v),
-          ),
+        segmented<Handedness>(
+          [{ value: 'auto', label: 'Auto' }, { value: 'R', label: 'Right' }, { value: 'L', label: 'Left' }],
+          hands(team)[i] ?? 'auto',
+          (v) => (hands(team)[i] = v),
+        ),
       );
     };
     players.replaceChildren(
@@ -39,6 +46,7 @@ export function setupScreen(app: App) {
     );
   };
   renderPlayers();
+  if (!app.forPlayer) useProfileHand(user?.hand);
 
   const start = async (file?: File) => {
     error.textContent = '';
@@ -79,6 +87,7 @@ export function setupScreen(app: App) {
         onchange: () => {
           const p = r.data.find((x) => x.id === select.value);
           app.forPlayer = p ? { id: p.id, name: p.name } : null;
+          useProfileHand(p ? p.hand : user.hand);
         },
       },
         h('option', { value: '' }, `Me (${user.name})`),

@@ -70,6 +70,8 @@ export interface StrokeEvent {
   zone: Zone;
   court: Pt;
   jump: boolean;
+  /** How the stroke was noticed: the hit was heard (and a swing matched it), or only the swing was seen. */
+  source?: 'heard' | 'seen';
   /** Set when the stroke was triggered by a heard hit: its loudness in dB against that side's usual hit. */
   loud?: number;
   feedback: Feedback[];
@@ -91,6 +93,8 @@ export interface SessionSetup {
   usNames: string[];
   themNames: string[];
   usHands: Handedness[];
+  /** Opponents' racket hands; missing means work it out from play. */
+  themHands?: Handedness[];
   voice: boolean;
   model: 'lite' | 'full';
 }

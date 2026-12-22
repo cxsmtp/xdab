@@ -34,6 +34,10 @@ export interface StrokeLogEntry {
   /** Court position in metres. */
   x: number;
   y: number;
+  /** Racket hand used. */
+  hand?: 'R' | 'L';
+  /** h = the hit was heard, s = only the swing was seen. */
+  src?: 'h' | 's';
   /** Loudness of the hit in dB against that side's usual hit, when the hit was heard. */
   db?: number;
   /** Ids of the coaching rules that failed / passed on this stroke. */
@@ -47,6 +51,8 @@ export interface User {
   name: string;
   isCoach: boolean;
   isAdmin?: boolean;
+  /** The racket hand saved on the profile. */
+  hand?: 'R' | 'L' | 'auto';
   coach: { id: string; name: string } | null;
 }
 
@@ -61,6 +67,7 @@ export interface PlayerListItem {
   name: string;
   sessions: number;
   lastSession: string | null;
+  hand?: 'R' | 'L' | 'auto';
 }
 
 export interface Note {

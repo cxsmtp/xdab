@@ -105,6 +105,8 @@ const cleanName = (v: unknown) => {
 const looksAfter = (user: Row, playerId: string) =>
   isAdmin(user) || (user.is_coach === 1 && !!get('SELECT id FROM users WHERE id = ? AND coach_id = ?', playerId, user.id as string));
 
+const cleanHand = (v: unknown): 'R' | 'L' | 'auto' => (v === 'R' || v === 'L' ? v : 'auto');
+
 function toUser(u: Row): User {
   const coach = u.coach_id ? get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.coach_id as string) : undefined;
   return {
@@ -113,6 +115,7 @@ function toUser(u: Row): User {
     name: u.name as string,
     isCoach: u.is_coach === 1,
     isAdmin: isAdmin(u),
+    hand: cleanHand(u.hand),
     coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
   };
 }
@@ -224,6 +227,7 @@ route('PATCH', 'me', async (req) => {
   if ('name' in body) {
     run('UPDATE users SET name = ? WHERE id = ?', cleanName(body.name), user.id as string);
   }
+  if ('hand' in body) run('UPDATE users SET hand = ? WHERE id = ?', cleanHand(body.hand), user.id as string);
   if ('isCoach' in body) {
     run('UPDATE users SET is_coach = ? WHERE id = ?', body.isCoach ? 1 : 0, user.id as string);
     // Someone who stops coaching no longer has players.
@@ -255,13 +259,13 @@ route('GET', 'players', (req): PlayerListItem[] => {
   const user = auth(req);
   if (user.is_coach !== 1 && !isAdmin(user)) fail(403, 'only coaches have players');
   return all(
-    `SELECT u.id, u.name, u.email, COUNT(s.id) AS sessions, MAX(s.date) AS last
+    `SELECT u.id, u.name, u.email, u.hand, COUNT(s.id) AS sessions, MAX(s.date) AS last
        FROM users u LEFT JOIN sessions s ON s.user_id = u.id WHERE (u.coach_id = ? OR ? = 1) AND u.id != ?
        GROUP BY u.id ORDER BY last DESC, u.name`,
     user.id as string, isAdmin(user) ? 1 : 0, user.id as string,
   ).map((p) => ({
     id: p.id as string, name: (p.name as string) || (p.email as string).split('@')[0],
-    sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null,
+    sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null, hand: cleanHand(p.hand),
   }));
 });
 
@@ -276,7 +280,7 @@ route('POST', 'admin/users', async (req) => {
   const existing = get('SELECT id FROM users WHERE email = ?', email);
   if (existing) fail(409, 'someone with that email already has a profile');
   const id = randomUUID();
-  run('INSERT INTO users (id, email, name, is_coach, created_at) VALUES (?, ?, ?, ?, ?)', id, email, name, body.isCoach ? 1 : 0, new Date().toISOString());
+  run('INSERT INTO users (id, email, name, is_coach, hand, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, email, name, body.isCoach ? 1 : 0, cleanHand(body.hand), new Date().toISOString());
   return { id, name };
 });
 

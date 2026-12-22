@@ -51,6 +51,7 @@ export class HitDetector {
   private candidate: Hit | null = null;
   private candidateEnds = 0;
   private lastHitT = -10;
+  private lastContrast = 0;
   /** Time of the first sample of the current stream. */
   private t0: number | null = null;
 
@@ -101,9 +102,14 @@ export class HitDetector {
         if (now >= this.candidateEnds) {
           out.push(this.candidate);
           this.lastHitT = this.candidate.t;
+          this.lastContrast = this.candidate.contrast;
           this.candidate = null;
         }
-      } else if (contrast >= c.minContrast && toDb(loud) >= c.minLevel && now - this.lastHitT >= c.minGap) {
+      } else if (
+        contrast >= c.weakContrast && toDb(loud) >= c.minLevel &&
+        // A faint click must not shut out a real hit that follows straight after it.
+        (now - this.lastHitT >= c.minGap || (contrast >= c.minContrast && contrast >= 2 * this.lastContrast))
+      ) {
         this.candidate = { t: now - c.step, contrast, level: toDb(loud) };
         this.candidateEnds = now + c.peakWindow;
       }

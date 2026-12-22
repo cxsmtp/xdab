@@ -147,6 +147,16 @@ describe('players, coaches, sessions and notes', () => {
     expect((await call('GET', 'me', { token: player.token })).status).toBe(401);
   });
 
+  it('keeps the racket hand on a profile and shows it to the coach', async () => {
+    const coach = await signIn(`${randomUUID()}@example.com`, 'Hand Coach', { isCoach: true });
+    const lefty = await signIn(`${randomUUID()}@example.com`, 'Lefty', { hand: 'L', coachId: coach.user.id });
+    expect(lefty.user.hand).toBe('L');
+    expect((await call('GET', 'me', { token: coach.token })).body.hand).toBe('auto');
+    const players = await call('GET', 'players', { token: coach.token });
+    expect(players.body.find((p: any) => p.id === lefty.user.id).hand).toBe('L');
+    expect((await call('PATCH', 'me', { token: lefty.token, body: { hand: 'sideways' } })).body.hand).toBe('auto');
+  });
+
   it('rejects malformed sessions', async () => {
     const p = await signIn('shape@example.com', 'Shape');
     const id = randomUUID();
