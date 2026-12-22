@@ -6,7 +6,13 @@ export interface Box { x: number; y: number; w: number; h: number }
 
 type Detect = (source: CanvasImageSource, box: Box) => RawPose[];
 
-interface Track { box: Box; centre: Pt; misses: number }
+interface Track { box: Box; centre: Pt; misses: number; far: boolean }
+
+/**
+ * Only the near player is coached, so nearly every reading goes to them. The far side is glanced at
+ * on one frame in this many, just to know where the opponent stands (which tells whose shot a shuttle is).
+ */
+const FAR_EVERY = 8;
 
 const CORE = [L.lShoulder, L.rShoulder, L.lHip, L.rHip, L.lAnkle, L.rAnkle];
 
@@ -49,8 +55,11 @@ export class PlayerFinder {
 
   find(source: CanvasImageSource, detect: Detect): RawPose[] {
     // 1. Look closely at where each known player was, and search a few windows for anyone missing.
-    const boxes = this.tracks.map((t) => t.box);
     const want = this.perSide * 2;
+    // The near side is the one being coached: once everyone is found, it gets most of the readings.
+    const rest = this.tracks.length >= want && this.frame % FAR_EVERY !== 0;
+    const resting = new Set(rest ? this.tracks.filter((t) => t.far) : []);
+    const boxes = this.tracks.filter((t) => !resting.has(t)).map((t) => t.box);
     const scans = this.tracks.length < want ? 3 : this.frame % 10 === 0 ? 1 : 0;
     for (let i = 0; i < scans; i++) boxes.push(this.tiles[this.nextTile++ % this.tiles.length]);
     let cands: { pose: RawPose; c: Pt; q: number; size: number }[] = [];
@@ -76,10 +85,10 @@ export class PlayerFinder {
     for (const { t, c, d } of pairs) {
       if (usedT.has(t) || usedC.has(c) || d > t.box.w * 0.6) continue;
       usedT.add(t); usedC.add(c);
-      next.push({ box: this.cropAround(c.pose.image), centre: c.c, misses: 0 });
+      next.push({ box: this.cropAround(c.pose.image), centre: c.c, misses: 0, far: this.isFar(c.pose) });
     }
-    for (const t of this.tracks) if (!usedT.has(t) && ++t.misses <= 8) next.push(t);
-    for (const c of cands) if (!usedC.has(c) && next.length < want + 2) next.push({ box: this.cropAround(c.pose.image), centre: c.c, misses: 0 });
+    for (const t of this.tracks) if (!usedT.has(t) && (resting.has(t) || ++t.misses <= 8)) next.push(t);
+    for (const c of cands) if (!usedC.has(c) && next.length < want + 2) next.push({ box: this.cropAround(c.pose.image), centre: c.c, misses: 0, far: this.isFar(c.pose) });
     this.tracks = next;
     this.frame++;
     return cands.map((c) => c.pose);
@@ -87,6 +96,11 @@ export class PlayerFinder {
 
   /** Distance between two image points in frame widths. */
   private gap(a: Pt, b: Pt) { return Math.hypot(a.x - b.x, (a.y - b.y) / this.aspect); }
+
+  private isFar(pose: RawPose) {
+    const im = pose.image;
+    return applyH(this.toCourt, { x: (im[L.lAnkle].x + im[L.rAnkle].x) / 2, y: (im[L.lAnkle].y + im[L.rAnkle].y) / 2 }).y < NET_Y;
+  }
 
   /** Feet on or near the court: ignores umpires, line judges and the crowd. */
   private onCourt(pose: RawPose) {
