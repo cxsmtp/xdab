@@ -141,10 +141,11 @@ analysis on a recorded clip.
 - With `FEED_KEY` set (32+ characters), `GET /api/feed` (header `x-feed-key`) lists
   every session, `/api/feed/:id` gives its data and `/api/feed/:id/video` its video
   while one is held; videos older than `VIDEO_KEEP_DAYS` (7) are removed.
-- With `GOOGLE_CLIENT_ID` set on the server (a Google OAuth web client whose
-  allowed JavaScript origin is the site), a player can connect Google Drive on
-  the profile screen; each session's zip then uploads from the phone straight to
-  a folder "XDab" in their Drive (scope `drive.file`: only files the app made).
+- The admin can connect a Google Drive on the profile screen (Google's code
+  sign-in, OAuth client of type "TVs and Limited Input devices", scope
+  `drive.file`; or by pasting restore details from another portal). Every
+  signed-in phone then uploads each session's zip straight to a folder "XDab"
+  there: the server only opens the upload, the video never passes through it.
 - The summary says whether the session looked like shuttle feeding, one stroke
   repeated, or rallies, and how many pose readings a second the phone managed.
 - Measured on one 15-second broadcast clip of elite doubles with clean sound

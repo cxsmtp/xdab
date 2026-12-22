@@ -151,3 +151,8 @@ table.log td.bad { color: var(--bad); white-space: normal; min-width: 140px; }
   .hud.top { left: 8px; transform: none; flex-wrap: wrap; max-width: calc(100% - 150px); }
   .notice { top: 150px; }
 }
+
+/* The one-time code shown while connecting Google Drive */
+.code { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.15em; user-select: all; }
+a.button { display: inline-block; padding: 0.7rem 1rem; border-radius: 0.6rem; text-decoration: none; background: var(--accent, #2bb673); color: #04120c; font-weight: 600; }
+.card textarea, .card input[type='password'] { width: 100%; margin-top: 0.5rem; padding: 0.7rem; border-radius: 0.6rem; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: inherit; font: inherit; }

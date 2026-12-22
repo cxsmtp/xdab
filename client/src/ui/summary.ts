@@ -154,22 +154,30 @@ export function summaryScreen(app: App, input: SummaryInput) {
       }
       zipBtn.disabled = false;
     };
-    // With Google Drive connected the zip goes to the XDab folder by itself.
-    const send = async (fromTap: boolean) => {
+    // Once the admin has connected a Google Drive, the zip goes to its XDab folder by itself.
+    const send = async (triesLeft: number): Promise<void> => {
       driveBtn.hidden = true;
+      if (!getToken()) return;
+      // The session's data has to reach the server first; it is sent in the background.
+      if (!loadSessions().find((x) => x.id === saved.id)?.synced) {
+        if (triesLeft > 0) return void setTimeout(() => void send(triesLeft - 1), 3000);
+        driveNote.textContent = 'Not sent to Google Drive yet: the session has not reached XDab.';
+        driveBtn.hidden = false;
+        return;
+      }
       driveNote.textContent = 'Sending to Google Drive…';
       try {
-        await sendToDrive(saved.id, zipName, await build(), fromTap);
+        await sendToDrive(saved.id, await build());
         driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
       } catch (e) {
         driveNote.textContent = `Not sent to Google Drive yet: ${(e as Error).message}.`;
         driveBtn.hidden = false;
       }
     };
-    driveBtn.onclick = () => void send(true);
+    driveBtn.onclick = () => void send(1);
     if (!driveOn()) return;
     if (driveSent(saved.id)) driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
-    else void send(false);
+    else void send(6);
   });
   lookForVideo(8);
 

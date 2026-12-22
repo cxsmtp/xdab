@@ -1,4 +1,4 @@
-import { connectDrive, disconnectDrive, driveAvailable, driveOn } from '../drive';
+import { driveConnect, driveDisconnect, drivePoll, driveRestore, driveStatus, driveTest, type DriveStatus } from '../drive';
 import type { CoachListItem, User } from '@xdab/shared';
 import { cachedUser, needsAccount, refreshUser, requestCode, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
 import type { App } from './app';
@@ -140,7 +140,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
       error, status,
     ),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
-    driveAvailable() && driveCard(),
+    !!user.isAdmin && driveCard(),
     (user.isCoach || !!user.isAdmin) && !!user.name && h('section', { class: 'card' },
       h('h2', {}, user.isAdmin ? 'Admin' : 'Coaching'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players')),
@@ -154,20 +154,53 @@ function profile(app: App, user: User, welcome = false, message = '') {
   void refreshUser().then((u) => { if (u && name.isConnected) { user = u; renderCoach(); } });
 }
 
-/** Turning on automatic upload of each session's video and data to the user's own Google Drive. */
+/** Admin only: connect the Google Drive that every session's video and data are sent to. */
 function driveCard(): HTMLElement {
+  const box = h('div', {});
   const note = h('p', { class: 'hint', role: 'status' });
-  const btn = h('button', { type: 'button' });
-  const show = (msg = '') => {
-    btn.textContent = driveOn() ? 'Stop sending to Google Drive' : 'Connect Google Drive';
-    note.textContent = msg || (driveOn()
-      ? 'On: after each session on this phone, the video and data go to the folder "XDab" in your Drive.'
-      : 'Send each session\'s video and data to a folder called "XDab" in your own Google Drive. XDab can only see the files it puts there.');
+  const error = h('p', { class: 'error', role: 'alert' });
+  let timer = 0;
+  const say = (r: { ok: false; error: string }) => void (error.textContent = r.error);
+
+  const draw = (st: DriveStatus) => {
+    clearInterval(timer);
+    error.textContent = '';
+    const id = h('input', { type: 'text', value: st.clientId, placeholder: 'OAuth client ID', 'aria-label': 'OAuth client ID', autocomplete: 'off' });
+    const secret = h('input', { type: 'password', placeholder: st.hasSecret ? 'Client secret: saved (hidden)' : 'Client secret', 'aria-label': 'Client secret', autocomplete: 'off' });
+    const restore = h('textarea', { rows: 3, placeholder: 'Or paste "Copy restore details" from your other portal here', 'aria-label': 'Restore details' });
+    const connect = async () => {
+      error.textContent = '';
+      if (restore.value.trim()) {
+        const r = await driveRestore(restore.value);
+        return r.ok ? draw(r.data) : say(r);
+      }
+      const r = await driveConnect(id.value, secret.value);
+      if (!r.ok) return say(r);
+      box.replaceChildren(
+        h('p', {}, 'Open Google, enter this code and approve:'),
+        h('p', { class: 'code' }, r.data.userCode),
+        h('div', { class: 'actions' }, h('a', { class: 'button primary', href: r.data.url, target: '_blank', rel: 'noopener' }, 'Open google.com/device')),
+        h('p', { class: 'hint' }, 'This screen carries on by itself once you approve.'),
+      );
+      timer = window.setInterval(async () => {
+        const p = await drivePoll();
+        if (!p.ok || p.data.state === 'pending') return;
+        draw(p.data.status);
+        if (p.data.state !== 'connected') error.textContent = p.data.state === 'denied' ? 'Google access was refused.' : 'The code ran out. Try again.';
+      }, (r.data.interval + 1) * 1000);
+    };
+    note.textContent = st.connected
+      ? `Connected${st.since ? ` since ${new Date(st.since).toLocaleDateString()}` : ''}. Every session's video and data go to the folder "${st.folder}" in that Google Drive. XDab sees only the files it puts there.`
+      : 'Connect a Google Drive once and every session\'s video and data are saved to a folder "XDab" there. Use the same OAuth client as your other portal (type "TVs and Limited Input devices").';
+    box.replaceChildren(
+      ...(st.connected ? [] : [id, secret, restore]),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: st.connected ? '' : 'primary', onclick: () => void connect() }, st.connected ? 'Reconnect Google Drive' : 'Connect Google Drive'),
+        st.connected && h('button', { type: 'button', onclick: async () => { const r = await driveTest(); note.textContent = r.ok ? 'Test passed: Google Drive accepted a file.' : `Test failed: ${r.error}`; } }, 'Test connection'),
+        st.connected && h('button', { type: 'button', class: 'danger', onclick: async () => { const r = await driveDisconnect(); if (r.ok) draw(r.data); else say(r); } }, 'Disconnect'),
+      ),
+    );
   };
-  btn.onclick = async () => {
-    if (driveOn()) { disconnectDrive(); return show(); }
-    try { await connectDrive(); show(); } catch (e) { show(`Not connected: ${(e as Error).message}.`); }
-  };
-  show();
-  return h('section', { class: 'card' }, h('h2', {}, 'Google Drive'), note, h('div', { class: 'actions' }, btn));
+  void driveStatus().then((r) => (r.ok ? draw(r.data) : say(r)));
+  return h('section', { class: 'card' }, h('h2', {}, 'Google Drive'), note, box, error);
 }

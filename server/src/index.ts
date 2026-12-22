@@ -6,6 +6,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { openDb } from './db.js';
+import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
 import { mailConfigured, sendCode } from './mail.js';
 
 /**
@@ -39,6 +40,7 @@ const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 
 const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
 const db = openDb(DATA_DIR);
+await loadDrive(DATA_DIR);
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -165,7 +167,7 @@ const route = (method: string, path: string, handler: Handler) =>
   routes.push({ method, path: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler });
 
 // The Google client ID is public by design (it names the app to Google); it lets phones upload to their own Drive.
-route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1', driveClient: process.env.GOOGLE_CLIENT_ID || null, videoStore: VIDEO_STORE > 0 }));
+route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1', videoDrive: driveConnected(), videoStore: VIDEO_STORE > 0 }));
 
 route('POST', 'auth/request', async (req) => {
   const body = await readJson(req);
@@ -399,6 +401,47 @@ route('GET', 'sessions/:id/video', async (req, res, [id]) => {
   res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
   createReadStream(v!.file).pipe(res);
   return res;
+});
+
+// ---- Google Drive (the admin's), where session videos go --------------------
+const admin = (req: IncomingMessage) => {
+  const u = auth(req);
+  if (!isAdmin(u)) fail(403, 'admin only');
+  return u;
+};
+/** Runs a Drive step, turning its failures into answers the app can show. */
+async function drive<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof DriveError) fail(e.status, e.message);
+    throw e;
+  }
+}
+route('GET', 'admin/drive', (req) => { admin(req); return driveStatus(); });
+route('POST', 'admin/drive/connect', async (req) => { admin(req); const body = await readJson(req); return drive(() => startConnect(body)); });
+route('POST', 'admin/drive/poll', async (req) => { admin(req); const state = await drive(pollConnect); return { state, status: driveStatus() }; });
+route('POST', 'admin/drive/restore', async (req) => {
+  admin(req);
+  const body = await readJson(req);
+  await drive(() => useRestoreDetails(String(body.text ?? '')));
+  return driveStatus();
+});
+route('POST', 'admin/drive/test', async (req) => { admin(req); await drive(testDrive); return { ok: true }; });
+route('DELETE', 'admin/drive', async (req) => { admin(req); await disconnectDrive(); return driveStatus(); });
+
+// A player's phone asks where to send a session's zip; it then uploads straight to Google.
+route('POST', 'sessions/:id/drive-upload', async (req, _res, [id]) => {
+  const user = auth(req);
+  const s = readableSession(user, id);
+  if (s.user_id !== user.id && !looksAfter(user, s.user_id as string)) fail(403, 'only the phone that recorded the session can send its video');
+  const body = await readJson(req);
+  const size = Number(body.size);
+  if (!Number.isInteger(size) || size <= 0 || size > MAX_VIDEO) fail(400, 'bad size');
+  const who = String(s.owner_name ?? '').replace(/[^\p{L}\p{N} ]/gu, '').trim().slice(0, 40) || 'player';
+  const name = `${String(s.date).slice(0, 16).replace(/[:T]/g, '-')} ${who} ${id.slice(0, 8)}.zip`;
+  const origin = String(req.headers.origin ?? `https://${req.headers.host ?? ''}`);
+  return { url: await drive(() => openUpload(name, size, 'application/zip', origin)), name };
 });
 
 // ---- analysis feed -----------------------------------------------------------

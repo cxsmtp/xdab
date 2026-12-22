@@ -1,4 +1,4 @@
-import { setDriveClient } from './drive';
+import { setDriveOn } from './drive';
 import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { allPendingNotes, removePendingNote, savePendingNote } from './notesStore';
 import { loadSessions, markSynced } from './storage';
@@ -29,6 +29,8 @@ function remember(token: string | null, user: User | null) {
   else localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
+/** For modules that add their own calls. */
+export const api = <T>(method: string, path: string, body?: unknown) => request<T>(method, path, body);
 async function request<T>(method: string, path: string, body?: unknown, raw?: { blob: Blob; type: string }): Promise<Result<T>> {
   const headers: Record<string, string> = {};
   const token = getToken();
@@ -87,9 +89,9 @@ export const createProfile = (email: string, name: string, isCoach: boolean, han
  */
 export const signInAvailable = () => localStorage.getItem('xdab.signin') !== 'off';
 export async function checkSignIn(): Promise<boolean> {
-  const r = await request<{ ok: boolean; mail: boolean; devCodes?: boolean; driveClient?: string | null; videoStore?: boolean }>('GET', 'health');
+  const r = await request<{ ok: boolean; mail: boolean; devCodes?: boolean; videoDrive?: boolean; videoStore?: boolean }>('GET', 'health');
   if (r.ok) localStorage.setItem('xdab.videostore', r.data.videoStore ? 'on' : 'off');
-  if (r.ok) setDriveClient(r.data.driveClient);
+  if (r.ok) setDriveOn(r.data.videoDrive);
   if (r.ok) localStorage.setItem('xdab.signin', r.data.mail || r.data.devCodes ? 'on' : 'off');
   return signInAvailable();
 }
