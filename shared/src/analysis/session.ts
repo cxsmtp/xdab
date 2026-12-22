@@ -298,22 +298,32 @@ export class Session {
       const v = { x: f.vx / height, y: f.vy / height };
       const near = this.sideSeen.near, far = this.sideSeen.far;
       // Towards the far players means the near side hit it. With only one side in view, up the picture is away.
-      const away = near && far ? v.x * (far.x * width / height - near.x * width / height) + v.y * (far.y - near.y) > 0 : v.y < 0;
+      // Something moving along the floor in front of the camera (a rolling shuttle, a shadow, feet) is not a shot:
+      // a real flight is, at some point, above the near player's waist as the camera sees it.
+      const skip = () => { this.flightsElsewhere++; this.elsewhere.add(f.id); return false; };
+      if (near && Math.min(...f.points.map((p) => p.y / height)) > near.y + c.floorBelow * near.torso) return skip();
+      // Towards the far players means the near side hit it. With only one side in view, up the picture is away.
+      let away = near && far ? v.x * (far.x * width / height - near.x * width / height) + v.y * (far.y - near.y) > 0 : v.y < 0;
+      // Only the court being coached counts. A shuttle on the next court, a light or a passer-by
+      // does not start at one of our players: such a flight is counted apart and otherwise ignored.
+      const sp = Math.hypot(v.x, v.y) || 1e-6;
+      /** How far the flight, followed back `backT` seconds along its line, passes from a player (in that player's reach). */
+      const miss = (pl: { x: number; y: number; torso: number }, backT: number) => {
+        const hx = pl.x * width / height - start.x, hy = pl.y - start.y;
+        const along = Math.max(-backT * sp, Math.min(0, (hx * v.x + hy * v.y) / sp));
+        return Math.hypot(hx - (along * v.x) / sp, hy - (along * v.y) / sp) / (c.startReach * pl.torso + c.startSlack);
+      };
+      const first = away ? near : far, other = away ? far : near;
+      if (first && miss(first, c.startBack) > 1) {
+        // Players can stand almost level in the picture, which makes the direction a poor guide:
+        // a flight that begins right at the other player was hit by that player.
+        if (other && miss(other, 0) <= 1) away = !away;
+        else return skip();
+      }
       const hitter = away ? near : far;
       const side: 'near' | 'far' = away ? 'near' : 'far';
       const team = [...this.analyzers].find(([, an]) => an.side === side);
       if (!team) return false;
-      // Only the court being coached counts. A shuttle on the next court, a light or a passer-by
-      // does not start at one of our players: such a flight is noted in the log and otherwise ignored.
-      if (hitter) {
-        const reach = c.startReach * hitter.torso + c.startSlack;
-        // Followed back along its line, the flight must pass within reach of the player who hit it.
-        const hx = hitter.x * width / height - start.x, hy = hitter.y - start.y;
-        const sp = Math.hypot(v.x, v.y) || 1e-6;
-        const along = Math.max(-c.startBack * sp, Math.min(0, (hx * v.x + hy * v.y) / sp));
-        const miss = Math.hypot(hx - (along * v.x) / sp, hy - (along * v.y) / sp);
-        if (miss > reach) { this.flightsElsewhere++; this.elsewhere.add(f.id); return false; }
-      }
       const speed = Math.hypot(v.x, v.y);
       const back = hitter ? Math.hypot(start.x - hitter.x * width / height, start.y - hitter.y) / Math.max(speed, 1e-3) : 0.1;
       rec = { id: f.id, hitT: p0.t - Math.min(c.maxBackdate, back), team: this.teamOf(team[0]), side, torso: hitter?.torso ?? 0.1 };

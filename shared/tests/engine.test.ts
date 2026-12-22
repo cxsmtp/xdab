@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PlayerAnalyzer, type RawStroke } from '../src/analysis/playerAnalyzer';
-import { evaluateStroke } from '../src/analysis/rules';
+import { PlayerAnalyzer, type RawStroke, type Sample } from '../src/analysis/playerAnalyzer';
+import { evaluateStroke, RULES } from '../src/analysis/rules';
 import { Session } from '../src/analysis/session';
 import { applyH, courtHomography, NET_Y } from '../src/geometry';
 import { Tracker } from '../src/pose/tracker';
@@ -164,3 +164,28 @@ describe('scoring', () => {
     expect([sb.state.server, sb.serviceCourt, sb.serverIndex]).toEqual(['us', 'right', 1]);
   });
 });
+
+describe('stepping rules', () => {
+  const rule = (id: string) => RULES.find((r) => r.id === id)!;
+  /** A net shot with the feet placed as given (metres, hips at 0, feet 0.9 below when standing). */
+  const shot = (feet: { l: [number, number, number]; r: [number, number, number] }, hand: 'R' | 'L' = 'R') => {
+    const w = figure(0.5, 0.9, 0.25, { phi: 90, reach: 0.6 }).world.map((p) => ({ ...p }));
+    w[27] = { x: feet.l[0], y: feet.l[1], z: feet.l[2] }; w[28] = { x: feet.r[0], y: feet.r[1], z: feet.r[2] };
+    w[25] = { x: feet.l[0] / 2 - 0.05, y: feet.l[1] / 2, z: feet.l[2] / 2 }; w[26] = { x: feet.r[0] / 2 + 0.05, y: feet.r[1] / 2, z: feet.r[2] / 2 };
+    const sample = { t: 1, w } as unknown as Sample;
+    return { type: 'net-shot', zone: 'front', hand, window: { peakT: 1, samples: [sample] } } as unknown as RawStroke;
+  };
+  it('tells a step from a reach, a dive and the wrong foot', () => {
+    const lunge = shot({ l: [-0.1, 0.85, 0.3], r: [0.2, 0.75, -0.6] });
+    expect(rule('step').check(lunge)).toBe(true);
+    expect(rule('balance').check(lunge)).toBe(true);
+    expect(rule('racket-foot').check(lunge)).toBe(true);
+    expect(rule('racket-foot').check(shot({ l: [-0.1, 0.85, 0.3], r: [0.2, 0.75, -0.6] }, 'L'))).toBe(false);
+    const reach = shot({ l: [-0.1, 0.9, 0], r: [0.1, 0.9, 0] });
+    expect(rule('step').check(reach)).toBe(false);
+    expect(rule('racket-foot').check(reach)).toBeNull();
+    const dive = shot({ l: [-0.3, 0.25, 0.9], r: [0.3, 0.3, -0.9] });
+    expect(rule('balance').check(dive)).toBe(false);
+  });
+});
+

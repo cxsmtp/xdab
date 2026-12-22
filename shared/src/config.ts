@@ -48,6 +48,8 @@ export const CFG = {
     startSlack: 0.03,
     /** How far back in time (s) a flight is traced towards the hitter: it is usually picked up just after the hit. */
     startBack: 0.12,
+    /** A flight that never rises above this many torso heights below the middle of the near player's torso is on the floor. */
+    floorBelow: 0.8,
     minArea: 2,
     maxArea: 70,
     maxSize: 16,

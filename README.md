@@ -22,7 +22,7 @@ entirely on the phone: no video leaves the device and no cloud AI is involved.
    height at contact, swing speed, court zone and follow-through.
 4. **Coaching rules** (`src/analysis/rules.ts`). Each stroke is checked against
    a rule book of joint-angle and timing checks: arm extension, elbow
-   preparation, non-racket arm, body rotation, lunge depth, upright back, low
+   preparation, non-racket arm, body rotation, lunge depth, upright back, stepping to the shuttle, arriving balanced, racket foot leading, low
    stance, serve height. Movement checks tie your player to the opponent's hit:
    ready position, split step, reaction time, recovery to base.
 5. **Rallies and scoring.** Strokes are grouped into rallies automatically. In
