@@ -13,6 +13,8 @@ export interface ShuttleWatcher {
 }
 
 type OnFlight = (f: Flight, width: number, height: number) => void;
+/** The shuttle's place right now, as shares of the picture. */
+export type OnDots = (dots: { id: number; x: number; y: number }[]) => void;
 type Processor = new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
 
 /**
@@ -20,7 +22,7 @@ type Processor = new (init: { track: MediaStreamTrack }) => { readable: Readable
  * go to a background worker. Flight times there are wall-clock; `toClock` turns them into
  * the page's clock (seconds). Otherwise frames are read on the page as they are drawn.
  */
-export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: OnFlight): ShuttleWatcher {
+export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: OnFlight, onDots: OnDots = () => {}): ShuttleWatcher {
   const P = (window as unknown as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
   const track = stream?.getVideoTracks()[0];
   if (P && track && typeof Worker !== 'undefined') {
@@ -29,7 +31,7 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
       const readable = new P({ track: clone }).readable;
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       let stats: EyeStats = { frames: 0, fps: 0, cands: 0 };
-      worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number; stats?: EyeStats }>) => {
+      worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number; stats?: EyeStats; dots?: { id: number; x: number; y: number }[] }>) => {
         if (e.data.stats) stats = e.data.stats;
         for (const f of e.data.flights) {
           // Wall-clock seconds to the page's own clock.
@@ -37,6 +39,7 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
           f.points.forEach((p) => (p.t -= shift));
           onFlight(f, e.data.width, e.data.height);
         }
+        if (e.data.dots?.length) onDots(e.data.dots.map((d) => ({ id: d.id, x: d.x / e.data.width, y: d.y / e.data.height })));
       };
       worker.onerror = (e) => console.warn('shuttle watcher:', e.message);
       worker.onmessageerror = () => console.warn('shuttle watcher: unreadable message');
@@ -57,6 +60,8 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
     setTurn: (t) => (current = t),
     frame(video, t) {
       for (const f of eye.push(video, video.videoWidth, video.videoHeight, current, t)) onFlight(f, eye.width, eye.height);
+      const dots = eye.dots();
+      if (dots.length) onDots(dots.map((d) => ({ id: d.id, x: d.x / eye.width, y: d.y / eye.height })));
     },
     stop() {},
     stats: () => eye.stats(),

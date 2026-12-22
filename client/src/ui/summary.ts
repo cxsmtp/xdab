@@ -1,8 +1,8 @@
 import { driveOn, driveSent, sendToDrive } from '../drive';
-import { loadRecording } from '../videoRecorder';
+import { loadMap, loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
 import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, deleteRemote, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
+import { cachedUser, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
@@ -89,6 +89,37 @@ export function summaryScreen(app: App, input: SummaryInput) {
   const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to phone');
   const driveBtn = h('button', { type: 'button', hidden: true }, 'Send to Google Drive');
   const driveNote = h('p', { class: 'hint', role: 'status' });
+  // The picture of where the shuttle went, made when the session ended.
+  const mapCard = h('section', { class: 'card', hidden: true }, h('h2', {}, 'Shuttle flights'));
+  let mapBlob: Blob | null = null;
+  // It is written just as this screen opens, so look more than once.
+  const lookForMap = (triesLeft: number): void => void loadMap(saved.id).then((b) => {
+    if (!b || !b.size) { if (triesLeft > 0) setTimeout(() => lookForMap(triesLeft - 1), 1000); return; }
+    mapBlob = b;
+    const img = h('img', { src: URL.createObjectURL(b), alt: 'The court with each shuttle flight drawn in red', style: 'width:100%;border-radius:10px' });
+    mapCard.append(img, h('p', { class: 'hint' }, 'Red lines are the flights the app followed: white ring where each was first seen, yellow dot where it was last seen.'));
+    mapCard.hidden = false;
+  });
+  lookForMap(5);
+
+  // The racket hand the swings showed, to confirm once and keep on the profile.
+  const handSeen = sm.players.us1?.handSeen;
+  const handCard = h('section', { class: 'card', hidden: !(handSeen && !asCoach && isLocal && me && (me.hand ?? 'auto') !== handSeen) });
+  if (handSeen) {
+    const word = (x: 'R' | 'L') => (x === 'R' ? 'right' : 'left');
+    const keep = async (hand: 'R' | 'L') => {
+      const r = await updateProfile({ hand });
+      handCard.replaceChildren(h('p', { class: 'hint' }, r.ok ? `Saved: ${word(hand)}-handed. Strokes are now read from that arm.` : r.error));
+    };
+    handCard.append(
+      h('h2', {}, 'Racket hand'),
+      h('p', {}, `You looked ${word(handSeen)}-handed in this session. Is that right?`),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'primary', onclick: () => void keep(handSeen) }, `Yes, ${word(handSeen)}-handed`),
+        h('button', { type: 'button', onclick: () => void keep(handSeen === 'R' ? 'L' : 'R') }, `No, ${word(handSeen === 'R' ? 'L' : 'R')}-handed`)),
+    );
+  }
+
   const serverNote = h('p', { class: 'hint', role: 'status' });
   const retryBtn = h('button', { type: 'button', hidden: true }, 'Send video to XDab again');
   const serverBtn = h('button', { type: 'button', hidden: true, onclick: async () => {
@@ -134,6 +165,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
     const build = () => zip([
       { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
       { name: `xdab-video-${saved.id}.${video.type.includes('mp4') ? 'mp4' : 'webm'}`, data: video },
+      ...(mapBlob ? [{ name: `xdab-shuttle-${saved.id}.jpg`, data: mapBlob }] : []),
     ]);
     zipBtn.hidden = false;
     zipBtn.onclick = async () => {
@@ -209,6 +241,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
+      handCard, mapCard,
       notesPanel({ sessionId: saved.id, own: isLocal }, asCoach),
       ...usKeys.map((k) => {
         const st = sm.players[k];

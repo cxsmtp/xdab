@@ -46,6 +46,8 @@ export const CFG = {
     /** A flight belongs to the rally when it starts within this many torso heights (plus a little) of the player who hit it. */
     startReach: 2,
     startSlack: 0.03,
+    /** How far back in time (s) a flight is traced towards the hitter: it is usually picked up just after the hit. */
+    startBack: 0.12,
     minArea: 2,
     maxArea: 70,
     maxSize: 16,

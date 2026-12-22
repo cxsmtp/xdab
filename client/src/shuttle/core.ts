@@ -50,4 +50,9 @@ export class ShuttleEye {
     for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
     return this.tracker!.push(g, t);
   }
+
+  /** Where the shuttle is in the frame just pushed (pixels of the small upright picture). */
+  dots(): { id: number; x: number; y: number }[] {
+    return this.tracker?.current() ?? [];
+  }
 }

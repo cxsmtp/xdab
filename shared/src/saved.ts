@@ -13,6 +13,8 @@ export interface SavedSession {
   info?: { fps: number; video: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
   /** Shuttle flights seen, one row each: start time (s), points, then start and end as shares of the picture (x0, y0, x1, y1). */
   flightLog?: number[][];
+  /** Paths of the shuttle flights that counted: x, y, x, y… as shares of the picture. */
+  flightPaths?: number[][];
   /** Every stroke of the session, one compact row each. */
   log?: StrokeLogEntry[];
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */

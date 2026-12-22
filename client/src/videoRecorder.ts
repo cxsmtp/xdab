@@ -24,7 +24,10 @@ async function store(id: string, blob: Blob) {
     os.put({ id, at: Date.now(), type: blob.type, blob } satisfies Stored);
     const all = os.getAll();
     all.onsuccess = () => {
-      const old = (all.result as Stored[]).sort((a, b) => b.at - a.at).slice(KEEP);
+      // The picture of a session lives beside its video and goes when the video goes.
+      const videos = (all.result as Stored[]).filter((x) => !x.id.endsWith(':map')).sort((a, b) => b.at - a.at);
+      const keep = new Set(videos.slice(0, KEEP).map((x) => x.id));
+      const old = (all.result as Stored[]).filter((x) => !keep.has(x.id.replace(/:map$/, '')) && x.id !== id);
       old.forEach((o) => os.delete(o.id));
     };
     tx.oncomplete = () => resolve();
@@ -42,6 +45,10 @@ export async function loadRecording(id: string): Promise<Blob | null> {
     });
   } catch { return null; }
 }
+
+/** The picture of where the shuttle went, kept with the session's video. */
+export const saveMap = (id: string, picture: Blob) => store(`${id}:map`, picture).catch(() => {});
+export const loadMap = (id: string) => loadRecording(`${id}:map`);
 
 export interface Recording {
   readonly active: boolean;

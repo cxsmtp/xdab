@@ -178,6 +178,11 @@ export class ShuttleTracker {
   /** Candidates left after dropping the ones that stay put (for tuning). */
   lastKept = 0;
 
+  /** Where each flight that is certain was last seen, if it was seen in the frame just judged. */
+  current(): { id: number; x: number; y: number }[] {
+    return this.tracks.filter((t) => t.announced && t.pts[t.pts.length - 1].t === this.doneT).map((t) => { const p = t.pts[t.pts.length - 1]; return { id: t.id, x: p.x, y: p.y }; });
+  }
+
   /** Finish every open path (end of a recording). */
   flush(): Flight[] {
     const out: Flight[] = [];

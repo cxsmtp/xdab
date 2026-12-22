@@ -5,7 +5,7 @@ import { listenToMic, listenToVideo, type HitListener } from '../audio/listener'
 import { AUTO_ACCEPT, findCourt } from '../courtFinder';
 import { currentFrame, turnedSize } from '../frame';
 import { PoseEngine } from '../pose/engine';
-import { startRecording, type Recording } from '../videoRecorder';
+import { saveMap, startRecording, type Recording } from '../videoRecorder';
 import { watchShuttle } from '../shuttle/watcher';
 import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
@@ -66,6 +66,32 @@ export async function liveScreen(app: App) {
   const canvas = h('canvas', { class: 'overlay' });
   stage.frame.append(canvas);
   const ctx = canvas.getContext('2d')!;
+  // The shuttle is drawn on its own layer, as often as it is seen (the players' outlines update more slowly).
+  const shuttleLayer = h('canvas', { class: 'overlay' });
+  stage.frame.append(shuttleLayer);
+  const sctx = shuttleLayer.getContext('2d')!;
+  const ours = new Set<number>();
+  let trail: { x: number; y: number; at: number }[] = [];
+  const drawShuttle = (dots: { id: number; x: number; y: number }[]) => {
+    const now = performance.now();
+    for (const d of dots) if (ours.has(d.id)) trail.push({ x: d.x, y: d.y, at: now });
+    trail = trail.filter((p) => now - p.at < 700);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(stage.frame.clientWidth * dpr), hgt = Math.round(stage.frame.clientHeight * dpr);
+    if (shuttleLayer.width !== w || shuttleLayer.height !== hgt) { shuttleLayer.width = w; shuttleLayer.height = hgt; }
+    sctx.clearRect(0, 0, w, hgt);
+    trail.forEach((p, i) => {
+      const last = i === trail.length - 1;
+      sctx.globalAlpha = last ? 1 : 0.15 + 0.6 * (1 - (now - p.at) / 700);
+      sctx.fillStyle = '#ff2d2d';
+      sctx.beginPath();
+      sctx.arc(p.x * w, p.y * hgt, (last ? 7 : 3.5) * dpr, 0, Math.PI * 2);
+      sctx.fill();
+      if (last) { sctx.strokeStyle = '#fff'; sctx.lineWidth = 2 * dpr; sctx.stroke(); }
+    });
+    sctx.globalAlpha = 1;
+  };
+  const fade = setInterval(() => { if (trail.length) drawShuttle([]); }, 120);
 
   const flashes = new Map<SlotId, { text: string; until: number }>();
   let stopped = false;
@@ -322,7 +348,7 @@ export async function liveScreen(app: App) {
   }
 
   // The shuttle is followed frame by frame, in the background where the browser allows it.
-  const eyes = watchShuttle(app.source === 'camera' ? app.stream : null, app.turn, (f, w, hgt) => session.onFlight(f, w, hgt));
+  const eyes = watchShuttle(app.source === 'camera' ? app.stream : null, app.turn, (f, w, hgt) => { if (session.onFlight(f, w, hgt)) ours.add(f.id); }, drawShuttle);
 
   // A phone that is propped up or hand-held drifts. Every few seconds the court is looked for
   // again, and the outline follows it when two looks in a row agree on a new place.
@@ -339,10 +365,37 @@ export async function liveScreen(app: App) {
     lastLook = sure ? d : null;
   }, 3000);
 
+  /** A still of the court with every shuttle flight that counted drawn on it. */
+  function shuttlePicture(): Promise<Blob> {
+    const f = currentFrame(video, app.turn);
+    const scale = Math.min(1, 1280 / Math.max(f.width, f.height));
+    const pic = document.createElement('canvas');
+    pic.width = Math.round(f.width * scale); pic.height = Math.round(f.height * scale);
+    const c = pic.getContext('2d')!;
+    c.drawImage(f.src, 0, 0, pic.width, pic.height);
+    c.fillStyle = 'rgba(0,0,0,0.35)';
+    c.fillRect(0, 0, pic.width, pic.height);
+    c.lineWidth = 2; c.lineJoin = 'round';
+    for (const path of session.flightPaths) {
+      c.strokeStyle = '#ff2d2d';
+      c.beginPath();
+      for (let i = 0; i < path.length; i += 2) c[i ? 'lineTo' : 'moveTo'](path[i] * pic.width, path[i + 1] * pic.height);
+      c.stroke();
+      // hollow ring where it was first seen, solid dot where it was last seen
+      c.beginPath(); c.arc(path[0] * pic.width, path[1] * pic.height, 5, 0, Math.PI * 2); c.strokeStyle = '#fff'; c.stroke();
+      c.beginPath(); c.arc(path[path.length - 2] * pic.width, path[path.length - 1] * pic.height, 4, 0, Math.PI * 2); c.fillStyle = '#ffd400'; c.fill();
+    }
+    c.fillStyle = '#fff'; c.font = '600 18px system-ui, sans-serif';
+    c.fillText(`Shuttle flights followed: ${session.flightPaths.length}  ·  ignored (not from a player): ${session.flightsElsewhere}`, 14, 26);
+    return new Promise((resolve) => pic.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', 0.85));
+  }
+
   function finish() {
     if (stopped) return;
     stopped = true;
     clearInterval(recheck);
+    clearInterval(fade);
+    void shuttlePicture().then((b) => saveMap(sessionId, b));
     eyes.stop();
     // The recording must be closed before the camera is released, and stored before the microphone goes.
     const saving = recording?.stop();
@@ -366,6 +419,7 @@ export async function liveScreen(app: App) {
         shuttle: eyes.mode, flights: session.flightsSeen, hits: hitsHeard, eye: eyes.stats(),
       },
       flightLog: session.flightLog,
+      flightPaths: session.flightPaths,
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };

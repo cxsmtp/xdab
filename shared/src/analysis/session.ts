@@ -23,6 +23,8 @@ export interface PlayerStats {
   distance: number;
   heat: number[];
   reactions: number[];
+  /** The hand the racket was seen in, when that was clear from the swings. */
+  handSeen?: 'R' | 'L';
 }
 
 export interface TechniqueRow {
@@ -84,6 +86,9 @@ export class Session {
   unmatchedHits = 0;
   /** Shuttle flights followed so far. */
   flightsSeen = 0;
+  private elsewhere = new Set<number>();
+  /** Paths of the flights that counted: x, y, x, y… as shares of the picture. */
+  readonly flightPaths: number[][] = [];
   /** Flights that did not start at one of the players (another court, something else moving). */
   flightsElsewhere = 0;
   /** Every finished flight, compact, for the saved session (at most 400). */
@@ -277,13 +282,15 @@ export class Session {
    * as soft drops and net shots often do. How it flew then refines the kind of stroke.
    * Positions are in pixels of a frame `width` by `height`.
    */
-  onFlight(f: Flight, width: number, height: number) {
+  /** Returns true when the flight belongs to the rally being coached (it started at one of the players). */
+  onFlight(f: Flight, width: number, height: number): boolean {
     const c = CFG.shuttle;
     if (f.ended && this.flightLog.length < 400 && this.startT !== null) {
       const p = f.points[0], q = f.points[f.points.length - 1];
       const r = (v: number) => Math.round(v * 1000) / 1000;
       this.flightLog.push([Math.round((p.t - this.startT) * 100) / 100, f.points.length, r(p.x / width), r(p.y / height), r(q.x / width), r(q.y / height)]);
     }
+    if (this.elsewhere.has(f.id)) return false;
     let rec = this.flights.find((x) => x.id === f.id);
     if (!rec) {
       const p0 = f.points[0];
@@ -295,7 +302,7 @@ export class Session {
       const hitter = away ? near : far;
       const side: 'near' | 'far' = away ? 'near' : 'far';
       const team = [...this.analyzers].find(([, an]) => an.side === side);
-      if (!team) return;
+      if (!team) return false;
       // Only the court being coached counts. A shuttle on the next court, a light or a passer-by
       // does not start at one of our players: such a flight is noted in the log and otherwise ignored.
       if (hitter) {
@@ -303,9 +310,9 @@ export class Session {
         // Followed back along its line, the flight must pass within reach of the player who hit it.
         const hx = hitter.x * width / height - start.x, hy = hitter.y - start.y;
         const sp = Math.hypot(v.x, v.y) || 1e-6;
-        const along = Math.max(-c.maxBackdate * sp, Math.min(0, (hx * v.x + hy * v.y) / sp));
+        const along = Math.max(-c.startBack * sp, Math.min(0, (hx * v.x + hy * v.y) / sp));
         const miss = Math.hypot(hx - (along * v.x) / sp, hy - (along * v.y) / sp);
-        if (miss > reach) { this.flightsElsewhere++; return; }
+        if (miss > reach) { this.flightsElsewhere++; this.elsewhere.add(f.id); return false; }
       }
       const speed = Math.hypot(v.x, v.y);
       const back = hitter ? Math.hypot(start.x - hitter.x * width / height, start.y - hitter.y) / Math.max(speed, 1e-3) : 0.1;
@@ -330,7 +337,16 @@ export class Session {
         }
       }
     }
-    if (f.ended && rec.stroke) this.refineFromFlight(rec.stroke, f, height, rec.torso);
+    if (f.ended) {
+      if (rec.stroke) this.refineFromFlight(rec.stroke, f, height, rec.torso);
+      // The path, thinned to a dozen points, for the picture of the session.
+      if (this.flightPaths.length < 300) {
+        const step = Math.max(1, Math.ceil(f.points.length / 12));
+        const pts = f.points.filter((_, i) => i % step === 0 || i === f.points.length - 1);
+        this.flightPaths.push(pts.flatMap((p) => [Math.round((p.x / width) * 1000) / 1000, Math.round((p.y / height) * 1000) / 1000]));
+      }
+    }
+    return true;
   }
 
   /** How the shuttle flew says more about the stroke than the arm does: high and long, fast and flat, or slow and short. */
@@ -525,7 +541,10 @@ export class Session {
       duration: this.startT === null ? 0 : this.lastT - this.startT,
       strokes, strokeTotal, technique,
       drill: this.drill(strokeTotal, strokes),
-      players: Object.fromEntries(this.stats),
+      players: Object.fromEntries([...this.stats].map(([k, st]) => {
+        const seen = this.analyzers.get(k as SlotId)?.handSeen;
+        return [k, seen ? { ...st, handSeen: seen } : st];
+      })),
       rallies: this.rallies,
     };
   }

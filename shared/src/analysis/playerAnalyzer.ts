@@ -88,6 +88,12 @@ export class PlayerAnalyzer {
   private lastStrokeT = -10;
   private rallyLiveAtStart = false;
   private votes = { R: 0, L: 0 };
+  /** The racket hand as the swings showed it: one arm did clearly more of the fast work. */
+  get handSeen(): 'R' | 'L' | null {
+    const { R, L } = this.votes;
+    if (R + L < 4) return null;
+    return R >= 0.7 * (R + L) ? 'R' : L >= 0.7 * (R + L) ? 'L' : null;
+  }
 
   constructor(readonly side: Side, public handedness: Handedness = 'auto') {}
 
