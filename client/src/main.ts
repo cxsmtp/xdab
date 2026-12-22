@@ -1,6 +1,7 @@
 import './style.css';
 import type { PlayerListItem, SessionSetup } from '@xdab/shared';
 import { checkSignIn, needsAccount, refreshUser, syncAll } from './api';
+import { loadTurn } from './frame';
 import { loadCorners, loadSetup } from './storage';
 import { DEFAULT_CORNERS, type App, type Screen } from './ui/app';
 import { calibrateScreen } from './ui/calibrate';
@@ -27,6 +28,7 @@ const app: App = {
   stream: null,
   corners: loadCorners() ?? DEFAULT_CORNERS.map((c) => ({ ...c })),
   forPlayer: null,
+  turn: loadTurn(),
   go(screen: Screen, data?: unknown) {
     // Everyone needs a profile (email and name) before using the app.
     if (needsAccount()) return accountScreen(app);

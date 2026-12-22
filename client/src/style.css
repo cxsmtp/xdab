@@ -145,3 +145,9 @@ table.log td.bad { color: var(--bad); white-space: normal; min-width: 140px; }
 
 .mic { white-space: nowrap; background: rgba(0, 0, 0, 0.6); border-radius: 8px; padding: 2px 8px; font-size: 0.75rem; color: var(--muted); }
 .mic.on { color: var(--ok, #3ddc84); }
+
+/* Phone held upright: the score sits on the left so it clears the buttons on the right. */
+@media (orientation: portrait) {
+  .hud.top { left: 8px; transform: none; flex-wrap: wrap; max-width: calc(100% - 150px); }
+  .notice { top: 150px; }
+}

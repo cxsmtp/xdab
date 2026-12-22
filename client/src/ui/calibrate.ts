@@ -1,6 +1,7 @@
 import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
 import { currentCameraId, listCameras, openCamera, rememberCamera, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
+import { nextTurn, saveTurn } from '../frame';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
 import { projectLines } from './court';
@@ -16,7 +17,7 @@ const SVG = 'http://www.w3.org/2000/svg';
  * of the court. Dragging a corner switches to manual placement.
  */
 export function calibrateScreen(app: App) {
-  const stage = createStage(app.video);
+  const stage = createStage(app.video, () => app.turn);
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 1 1');
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -26,6 +27,8 @@ export function calibrateScreen(app: App) {
   const startBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Start');
   const camBtn = h('button', { type: 'button', hidden: true }, 'Switch camera');
   const autoBtn = h('button', { type: 'button' }, 'Place by hand');
+  // For a phone lying on its side with rotation locked: the picture turns a quarter at a time.
+  const turnBtn = h('button', { type: 'button', title: 'Turn the picture if players appear sideways' }, 'Turn picture');
 
   let left = false;
   let engineReady = false;
@@ -142,7 +145,7 @@ export function calibrateScreen(app: App) {
         let best = 0;
         for (let i = 0; i < 4 && !left && !manual; i++) {
           await new Promise((r) => setTimeout(r, 450));
-          best = Math.max(best, viewScore(findCourt(app.video)));
+          best = Math.max(best, viewScore(findCourt(app.video, app.turn)));
         }
         scores.set(cam.deviceId, best);
       }
@@ -159,7 +162,7 @@ export function calibrateScreen(app: App) {
   const tick = () => {
     if (left) return;
     if (!manual && !scanning) {
-      const d = findCourt(app.video);
+      const d = findCourt(app.video, app.turn);
       const id = currentCameraId(app.stream);
       if (d) scores.set(id, Math.max(scores.get(id) ?? 0, viewScore(d)));
       // A single frame can be confidently wrong; two frames in a row must agree.
@@ -226,7 +229,26 @@ export function calibrateScreen(app: App) {
     else app.video.addEventListener('loadedmetadata', still, { once: true });
   }
 
-  const leave = () => { left = true; stage.dispose(); };
+  /** The picture changed shape (phone turned, or turned by hand): the old outline no longer applies. */
+  const reframe = () => {
+    stage.fit();
+    scores.clear();
+    if (manual) setCorners(DEFAULT_CORNERS.map((c) => ({ ...c })));
+    else setAuto();
+  };
+  turnBtn.addEventListener('click', () => {
+    app.turn = nextTurn(app.turn);
+    saveTurn(app.turn);
+    reframe();
+  });
+  let shape = `${app.video.videoWidth}x${app.video.videoHeight}`;
+  const onResize = () => {
+    const now = `${app.video.videoWidth}x${app.video.videoHeight}`;
+    if (now !== shape && !scanning) { shape = now; reframe(); }
+  };
+  app.video.addEventListener('resize', onResize);
+
+  const leave = () => { left = true; app.video.removeEventListener('resize', onResize); stage.dispose(); };
 
   warmEngine(app.setup).then(
     () => { engineReady = true; if (!left) refreshStart(); },
@@ -247,6 +269,7 @@ export function calibrateScreen(app: App) {
         h('button', { type: 'button', onclick: () => { leave(); app.releaseMedia(); app.go('setup'); } }, 'Back'),
         h('div', { class: 'bar-text', 'aria-live': 'polite' }, title, hint),
         camBtn,
+        turnBtn,
         autoBtn,
         startBtn,
       ),

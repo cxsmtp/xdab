@@ -1,4 +1,5 @@
 import type { Pt, SessionSetup } from '@xdab/shared';
+import { turnedSize, type Turn } from '../frame';
 
 export type Screen = 'setup' | 'calibrate' | 'live' | 'summary' | 'account' | 'coach';
 
@@ -9,6 +10,8 @@ export interface App {
   source: 'camera' | 'file';
   stream: MediaStream | null;
   corners: Pt[];
+  /** How far the picture is turned so that players stand upright (see frame.ts). */
+  turn: Turn;
   /** The player this session is recorded for, when it is not the signed-in person. */
   forPlayer: { id: string; name: string } | null;
   go(screen: Screen, data?: unknown): void;
@@ -27,7 +30,7 @@ export const DEFAULT_CORNERS: Pt[] = [
  * A box that holds the video at its true aspect ratio, as large as fits, so
  * overlays positioned in percentages line up with the picture exactly.
  */
-export function createStage(video: HTMLVideoElement) {
+export function createStage(video: HTMLVideoElement, getTurn: () => Turn = () => 0) {
   const frame = document.createElement('div');
   frame.className = 'frame';
   frame.append(video);
@@ -35,10 +38,19 @@ export function createStage(video: HTMLVideoElement) {
   el.className = 'stage';
   el.append(frame);
   const fit = () => {
-    const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+    const turn = getTurn();
+    const { width: vw, height: vh } = turnedSize(video, turn);
     const scale = Math.min(el.clientWidth / vw, el.clientHeight / vh);
-    frame.style.width = `${Math.floor(vw * scale)}px`;
-    frame.style.height = `${Math.floor(vh * scale)}px`;
+    const fw = Math.floor(vw * scale), fh = Math.floor(vh * scale);
+    frame.style.width = `${fw}px`;
+    frame.style.height = `${fh}px`;
+    // The video element itself is turned inside the box; overlays stay in the box's own coordinates.
+    const sideways = turn % 180 !== 0;
+    Object.assign(video.style, {
+      position: 'absolute', left: '50%', top: '50%',
+      width: `${sideways ? fh : fw}px`, height: `${sideways ? fw : fh}px`,
+      transform: `translate(-50%, -50%) rotate(${turn}deg)`,
+    });
   };
   const ro = new ResizeObserver(fit);
   ro.observe(el);
@@ -50,6 +62,7 @@ export function createStage(video: HTMLVideoElement) {
       ro.disconnect();
       video.removeEventListener('loadedmetadata', fit);
       video.removeEventListener('resize', fit);
+      video.removeAttribute('style');
     },
   };
 }

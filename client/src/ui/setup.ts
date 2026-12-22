@@ -160,7 +160,7 @@ export function setupScreen(app: App) {
       ),
       h('section', { class: 'card tip' },
         h('h2', {}, 'Camera placement'),
-        h('p', {}, 'Put the phone on a tripod or ledge behind your baseline, centred, at head height or higher, in landscape. The whole court should be in view, with your side closest to the camera.'),
+        h('p', {}, 'Put the phone on a tripod or ledge behind your baseline, centred, at head height or higher. Hold it upright or on its side, whichever shows the whole court; the picture follows the phone, and "Turn picture" fixes it if rotation is locked. Your side should be closest to the camera.'),
       ),
       error,
       h('div', { class: 'actions' },

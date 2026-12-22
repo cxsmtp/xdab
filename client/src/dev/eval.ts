@@ -85,7 +85,7 @@ async function run(o: EvalOpts) {
     ctx.drawImage(video, 0, 0);
     if (i % 60 === 0) console.log('[eval] frame', i);
     if (i % 60 === 0) console.log('[eval] frame', i);
-    const raw = engine.detect(video, finder);
+    const raw = engine.detect({ src: video, width: W, height: Hh }, finder);
     const tracked = tracker.update(raw, t);
     while (hits.length && hits[0].t <= t) { const hh = hits.shift()!; if (hh.t >= from) session.onHit(hh); }
     session.onFrame(t, tracked);

@@ -1,5 +1,6 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { RawPose } from '@xdab/shared';
+import type { Frame } from '../frame';
 import type { Box, PlayerFinder } from './finder';
 
 const CDN_MODEL = (name: string) =>
@@ -45,8 +46,8 @@ export class PoseEngine {
   }
 
   /** Every player on the court in the current frame, in whole-frame coordinates. */
-  detect(video: HTMLVideoElement, finder: PlayerFinder): RawPose[] {
-    return finder.find(video, (src, box) => this.detectIn(src, box, video.videoWidth, video.videoHeight));
+  detect(frame: Frame, finder: PlayerFinder): RawPose[] {
+    return finder.find(frame.src, (src, box) => this.detectIn(src, box, frame.width, frame.height));
   }
 
   /** Runs the pose model on one window of the frame, enlarged so the player fills it. */

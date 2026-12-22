@@ -2,6 +2,8 @@ import { Session, topCue, type FeedbackRecord, type PlayerKey } from '@xdab/shar
 import { courtHomography } from '@xdab/shared';
 import { describeStroke } from '@xdab/shared';
 import { listenToMic, listenToVideo, type HitListener } from '../audio/listener';
+import { AUTO_ACCEPT, findCourt } from '../courtFinder';
+import { currentFrame, turnedSize } from '../frame';
 import { PoseEngine } from '../pose/engine';
 import { PlayerFinder } from '../pose/finder';
 import { SKELETON } from '@xdab/shared';
@@ -42,17 +44,23 @@ function speak(msg: string) {
 
 export async function liveScreen(app: App) {
   const { video, setup } = app;
-  const H = courtHomography(app.corners)!;
   const engine = await warmEngine(setup);
   const session = new Session(setup);
-  const tracker = new Tracker(H.toCourt, setup.format);
-  const finder = new PlayerFinder(H.toImage, H.toCourt, (video.videoWidth || 16) / (video.videoHeight || 9), setup.format === 'singles' ? 1 : 2);
+  // The court outline can be found again mid-session (the phone was turned), so these are replaceable.
+  let tracker: Tracker, finder: PlayerFinder, lines: ReturnType<typeof projectLines>;
+  const useCourt = () => {
+    const H = courtHomography(app.corners)!;
+    const size = turnedSize(video, app.turn);
+    tracker = new Tracker(H.toCourt, setup.format);
+    finder = new PlayerFinder(H.toImage, H.toCourt, size.width / size.height, setup.format === 'singles' ? 1 : 2);
+    lines = projectLines(H.toImage);
+  };
+  useCourt();
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
-  const lines = projectLines(H.toImage);
   // Fixed from the start so voice notes recorded during play attach to this session.
   const sessionId = crypto.randomUUID();
 
-  const stage = createStage(video);
+  const stage = createStage(video, () => app.turn);
   const canvas = h('canvas', { class: 'overlay' });
   stage.frame.append(canvas);
   const ctx = canvas.getContext('2d')!;
@@ -226,7 +234,7 @@ export async function liveScreen(app: App) {
     const t = app.source === 'file' ? mediaTime : now / 1000;
     let tracked: TrackedPose[] = [];
     try {
-      tracked = tracker.update(engine.detect(video, finder), t);
+      tracked = relocating ? [] : tracker.update(engine.detect(currentFrame(video, app.turn), finder), t);
     } catch (e) {
       notice.textContent = `Tracking error: ${(e as Error).message}`;
       return;
@@ -260,6 +268,38 @@ export async function liveScreen(app: App) {
   document.addEventListener('visibilitychange', onVisible);
   void keepAwake();
 
+  // The phone was turned mid-session: the picture has a new shape, so find the court again by itself.
+  let relocating = false;
+  let shape = `${video.videoWidth}x${video.videoHeight}`;
+  const onResize = () => {
+    const now = `${video.videoWidth}x${video.videoHeight}`;
+    if (now === shape || stopped) return;
+    shape = now;
+    stage.fit();
+    if (relocating) return;
+    relocating = true;
+    notice.textContent = 'Phone turned: finding the court again…';
+    let tries = 0;
+    let last: ReturnType<typeof findCourt> = null;
+    const look = () => {
+      if (stopped) return;
+      const d = findCourt(video, app.turn);
+      const sure = !!d && d.confidence > AUTO_ACCEPT;
+      const agrees = sure && !!last && d!.corners.every((c, i) => Math.hypot(c.x - last!.corners[i].x, c.y - last!.corners[i].y) < 0.05);
+      last = sure ? d : null;
+      if (agrees) {
+        app.corners = d!.corners;
+        useCourt();
+        relocating = false;
+        notice.textContent = '';
+      } else if (++tries > 40) {
+        notice.textContent = "Can't find the court from here. End the session and set the camera up again.";
+      } else setTimeout(look, 500);
+    };
+    setTimeout(look, 600);
+  };
+  video.addEventListener('resize', onResize);
+
   // Strokes are timed by the sound of the hit when it can be heard; the swing alone is the fallback.
   let ears: HitListener | null = null;
   const onHit = (hit: Parameters<Session['onHit']>[0]) => session.onHit(hit);
@@ -273,6 +313,7 @@ export async function liveScreen(app: App) {
     session.finishRally();
     document.removeEventListener('visibilitychange', onVisible);
     video.removeEventListener('ended', finish);
+    video.removeEventListener('resize', onResize);
     void wakeLock?.release();
     stage.dispose();
     const saved: SavedSession = {
