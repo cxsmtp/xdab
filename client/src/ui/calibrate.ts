@@ -1,5 +1,5 @@
 import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
-import { currentCameraId, listCameras, openCamera, rememberCamera, type CameraInfo } from '../camera';
+import { currentCameraId, hasRememberedCamera, listCameras, openCamera, rememberCamera, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { nextTurn, saveTurn } from '../frame';
 import { saveCorners } from '../storage';
@@ -177,6 +177,8 @@ export function calibrateScreen(app: App) {
         }
         misses = 0;
         showOverlay(true);
+        // Part of the court is cut off: see whether another lens (the wide one) shows more of it.
+        if (d.visible < 0.9 && app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
         title.textContent = 'Court found';
         hint.textContent = d.visible < 0.6
           ? 'Only part of the court is in view. That works, but stepping back or using a wider lens will track more.'
@@ -207,6 +209,8 @@ export function calibrateScreen(app: App) {
     void listCameras().then((list) => {
       cameras = list;
       camBtn.hidden = list.length < 2;
+      // First time on this phone: try every rear lens and keep the one that shows most of the court.
+      if (!hasRememberedCamera()) setTimeout(() => void scanCameras(), 1500);
     });
     camBtn.addEventListener('click', async () => {
       if (scanning || cameras.length < 2) return;

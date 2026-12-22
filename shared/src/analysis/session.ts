@@ -84,6 +84,8 @@ export class Session {
   unmatchedHits = 0;
   /** Shuttle flights followed so far. */
   flightsSeen = 0;
+  /** Flights that did not start at one of the players (another court, something else moving). */
+  flightsElsewhere = 0;
   /** Every finished flight, compact, for the saved session (at most 400). */
   readonly flightLog: number[][] = [];
   private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent }[] = [];
@@ -294,6 +296,17 @@ export class Session {
       const side: 'near' | 'far' = away ? 'near' : 'far';
       const team = [...this.analyzers].find(([, an]) => an.side === side);
       if (!team) return;
+      // Only the court being coached counts. A shuttle on the next court, a light or a passer-by
+      // does not start at one of our players: such a flight is noted in the log and otherwise ignored.
+      if (hitter) {
+        const reach = c.startReach * hitter.torso + c.startSlack;
+        // Followed back along its line, the flight must pass within reach of the player who hit it.
+        const hx = hitter.x * width / height - start.x, hy = hitter.y - start.y;
+        const sp = Math.hypot(v.x, v.y) || 1e-6;
+        const along = Math.max(-c.maxBackdate * sp, Math.min(0, (hx * v.x + hy * v.y) / sp));
+        const miss = Math.hypot(hx - (along * v.x) / sp, hy - (along * v.y) / sp);
+        if (miss > reach) { this.flightsElsewhere++; return; }
+      }
       const speed = Math.hypot(v.x, v.y);
       const back = hitter ? Math.hypot(start.x - hitter.x * width / height, start.y - hitter.y) / Math.max(speed, 1e-3) : 0.1;
       rec = { id: f.id, hitT: p0.t - Math.min(c.maxBackdate, back), team: this.teamOf(team[0]), side, torso: hitter?.torso ?? 0.1 };

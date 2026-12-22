@@ -243,12 +243,13 @@ export class ShuttleTracker {
     return out;
   }
 
-  /** True when the 8-pixel cell at this point, or one beside it, is mostly moving: a person, not a shuttle. */
+  /** True when the 8-pixel cell at this point is mostly moving: a person, not a shuttle. */
   private nearBigMotion(x: number, y: number): boolean {
     const { cells, cw, ch } = this;
     const cx = Math.floor(x / 8), cy = Math.floor(y / 8);
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    const r = CFG.shuttle.busyReach;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
         const nx = cx + dx, ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
         if (cells[ny * cw + nx] >= CFG.shuttle.busyCell) return true;

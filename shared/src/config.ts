@@ -40,7 +40,12 @@ export const CFG = {
     /** A pixel that changed by this much counts as moving. */
     moving: 14,
     /** Moving pixels in an 8x8 cell (of 64) that mark it as part of a person. */
-    busyCell: 26,
+    busyCell: 40,
+    /** How many cells around a sighting are checked for that (0: only its own). Wider hides the shuttle as it leaves the racket. */
+    busyReach: 0,
+    /** A flight belongs to the rally when it starts within this many torso heights (plus a little) of the player who hit it. */
+    startReach: 2,
+    startSlack: 0.03,
     minArea: 2,
     maxArea: 70,
     maxSize: 16,

@@ -22,4 +22,4 @@ export function findCourt(video: HTMLVideoElement, turn: Turn = 0): CourtDetecti
 /** Confidence above which a detection is used without asking the user. */
 export const AUTO_ACCEPT = 0.6;
 /** One number to compare camera views: a confident fit that shows more of the court wins. */
-export const viewScore = (d: CourtDetection | null) => (d ? d.confidence * (0.5 + 0.5 * d.visible) : 0);
+export const viewScore = (d: CourtDetection | null) => (d ? d.confidence * (0.3 + 0.7 * d.visible) : 0);

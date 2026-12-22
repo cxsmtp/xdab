@@ -40,6 +40,7 @@ async function zoomOut(stream: MediaStream) {
 }
 
 export const currentCameraId = (stream: MediaStream | null) => stream?.getVideoTracks()[0]?.getSettings().deviceId ?? '';
+export const hasRememberedCamera = () => !!localStorage.getItem(KEY);
 export const rememberCamera = (deviceId: string) => { if (deviceId) localStorage.setItem(KEY, deviceId); };
 
 /** Rear cameras on this device (all cameras when the browser doesn't say which way they face). */

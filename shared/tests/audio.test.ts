@@ -139,6 +139,26 @@ describe('shuttle seen in the picture', () => {
     expect(strokes.map((st) => [st.slot, st.source])).toEqual([['near1', 'shuttle']]);
     expect(session.flightsSeen).toBe(1);
   });
+
+  it('ignores a shuttle on the next court', () => {
+    const session = new Session(setup);
+    const strokes: StrokeEvent[] = [];
+    session.onStroke = (st) => strokes.push(st);
+    for (let i = 0; i < 2 * FPS; i++) {
+      const t = i / FPS;
+      const near = figure(0.5, 0.9, 0.25, { phi: 100, reach: 0.6 }), far = figure(0.5, 0.25, 0.12, { phi: 100, reach: 0.6 });
+      session.onFrame(t, [
+        { ...near, slot: 'near1', court: applyH(H.toCourt, { x: 0.5, y: 0.9 }) },
+        { ...far, slot: 'far1', court: applyH(H.toCourt, { x: 0.5, y: 0.25 }) },
+      ]);
+    }
+    // an arc far off to the right of both players
+    const points = Array.from({ length: 10 }, (_, k) => ({ x: 720 - k * 10, y: 200 - k * 6, t: 1.5 + k / 60 }));
+    session.onFlight({ id: 7, points, vx: -600, vy: -360, ended: false }, 800, 480);
+    expect(strokes).toHaveLength(0);
+    expect(session.flightsSeen).toBe(0);
+    expect(session.flightsElsewhere).toBe(1);
+  });
 });
 
 describe('strokes timed by sound', () => {
