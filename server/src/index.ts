@@ -34,6 +34,7 @@ const VIDEO_DIR = join(DATA_DIR, 'video');
 const MAX_VIDEO = 1024 * 1024 * 1024;
 const MAX_VIDEO_CHUNK = 9 * 1024 * 1024;
 const VIDEO_STORE = Number(process.env.VIDEO_STORE_GB ?? 0) * 1024 * 1024 * 1024;
+const VIDEO_KEEP_DAYS = Number(process.env.VIDEO_KEEP_DAYS ?? 7);
 const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
 const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
@@ -350,9 +351,10 @@ async function trimVideos() {
   const files = await Promise.all((await readdir(VIDEO_DIR)).map(async (name) => ({ name, ...(await stat(join(VIDEO_DIR, name))) })));
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
   let total = 0;
+  const tooOld = Date.now() - VIDEO_KEEP_DAYS * 86_400_000;
   for (const f of files) {
     total += f.size;
-    if (total > VIDEO_STORE) await rm(join(VIDEO_DIR, f.name), { force: true });
+    if (total > VIDEO_STORE || f.mtimeMs < tooOld) await rm(join(VIDEO_DIR, f.name), { force: true });
   }
 }
 
@@ -397,6 +399,43 @@ route('GET', 'sessions/:id/video', async (req, res, [id]) => {
   res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
   createReadStream(v!.file).pipe(res);
   return res;
+});
+
+// ---- analysis feed -----------------------------------------------------------
+// Read access for whoever tunes the rules, without a player's sign-in: every session's
+// data, and its video while one is held. Off unless FEED_KEY is set on the server.
+const FEED_KEY = process.env.FEED_KEY ?? '';
+function feedAuth(req: IncomingMessage) {
+  const given = Buffer.from(String(req.headers['x-feed-key'] ?? ''));
+  const want = Buffer.from(FEED_KEY);
+  if (FEED_KEY.length < 32 || given.length !== want.length || !timingSafeEqual(given, want)) fail(404, 'not found');
+}
+route('GET', 'feed', async (req, _res, _p, url) => {
+  feedAuth(req);
+  const since = url.searchParams.get('since') ?? '';
+  const rows = all('SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.date > ? ORDER BY s.date DESC LIMIT 200', since);
+  return Promise.all(rows.map(async (r) => ({ ...r, video: (await storedVideo(r.id as string))?.size ?? 0 })));
+});
+route('GET', 'feed/:id', (req, _res, [id]) => {
+  feedAuth(req);
+  const s = UUID.test(id) && get('SELECT data FROM sessions WHERE id = ?', id);
+  if (!s) fail(404, 'not found');
+  return JSON.parse((s as Row).data as string);
+});
+route('GET', 'feed/:id/video', async (req, res, [id]) => {
+  feedAuth(req);
+  const v = UUID.test(id) ? await storedVideo(id) : null;
+  if (!v) fail(404, 'not found');
+  res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store' });
+  createReadStream(v!.file).pipe(res);
+  return res;
+});
+// Once a video has been studied it is removed, so the store stays small.
+route('DELETE', 'feed/:id/video', async (req, _res, [id]) => {
+  feedAuth(req);
+  if (!UUID.test(id)) fail(404, 'not found');
+  await removeVideo(id);
+  return { ok: true };
 });
 
 route('DELETE', 'sessions/:id', async (req, _res, [id]) => {

@@ -138,6 +138,9 @@ analysis on a recorded clip.
 - Off by default: with `VIDEO_STORE_GB` set, each session's video is also sent to
   the server (in pieces, resuming after a break) and kept in `DATA_DIR/video` up to that size,
   oldest removed first. The player, their coach and the admin can download it.
+- With `FEED_KEY` set (32+ characters), `GET /api/feed` (header `x-feed-key`) lists
+  every session, `/api/feed/:id` gives its data and `/api/feed/:id/video` its video
+  while one is held; videos older than `VIDEO_KEEP_DAYS` (7) are removed.
 - With `GOOGLE_CLIENT_ID` set on the server (a Google OAuth web client whose
   allowed JavaScript origin is the site), a player can connect Google Drive on
   the profile screen; each session's zip then uploads from the phone straight to
