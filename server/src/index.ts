@@ -40,7 +40,8 @@ const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 
 const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/wav', 'audio/x-m4a'];
 
 const db = openDb(DATA_DIR);
-await loadDrive(DATA_DIR);
+// Read in the background: the host does not allow waiting at the top of the file.
+void loadDrive(DATA_DIR).catch((e) => console.error('drive settings:', (e as Error).message));
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
