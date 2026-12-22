@@ -1,3 +1,4 @@
+import { driveOn, driveSent, sendToDrive } from '../drive';
 import { loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
 import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
@@ -84,36 +85,52 @@ export function summaryScreen(app: App, input: SummaryInput) {
   };
 
   // The video stays on the phone that recorded it; here it is bundled with the data into one file.
-  const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to Drive or phone');
+  const zipName = `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip`;
+  const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to phone');
+  const driveBtn = h('button', { type: 'button', hidden: true }, 'Send to Google Drive');
+  const driveNote = h('p', { class: 'hint', role: 'status' });
   // The video is still being written for a moment after the session ends, so look a few times.
   const lookForVideo = (triesLeft: number): void => void loadRecording(saved.id).then((video) => {
     if (!video) { if (triesLeft > 0) setTimeout(() => lookForVideo(triesLeft - 1), 1500); return; }
+    const build = () => zip([
+      { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
+      { name: `xdab-video-${saved.id}.${video.type.includes('mp4') ? 'mp4' : 'webm'}`, data: video },
+    ]);
     zipBtn.hidden = false;
     zipBtn.onclick = async () => {
       zipBtn.disabled = true;
-      zipBtn.textContent = 'Preparing…';
       try {
-        const ext = video.type.includes('mp4') ? 'mp4' : 'webm';
-        const file = await zip([
-          { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
-          { name: `xdab-video-${saved.id}.${ext}`, data: video },
-        ]);
-        const name = `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip`;
-        // On a phone the share sheet can put the file straight into Google Drive; otherwise it is downloaded.
-        const shared = new File([file], name, { type: 'application/zip' });
+        const file = await build();
+        const shared = new File([file], zipName, { type: 'application/zip' });
+        // On a phone the share sheet offers Drive and other apps; otherwise the file is downloaded.
         if (navigator.canShare?.({ files: [shared] })) {
-          try { await navigator.share({ files: [shared], title: name }); } catch (e) { if ((e as Error).name !== 'AbortError') throw e; }
+          try { await navigator.share({ files: [shared], title: zipName }); } catch (e) { if ((e as Error).name !== 'AbortError') throw e; }
         } else {
-          const a = h('a', { href: URL.createObjectURL(file), download: name });
+          const a = h('a', { href: URL.createObjectURL(file), download: zipName });
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
         }
       } catch (e) {
-        error.textContent = `Could not prepare the download: ${(e as Error).message}`;
+        error.textContent = `Could not prepare the file: ${(e as Error).message}`;
       }
       zipBtn.disabled = false;
-      zipBtn.textContent = 'Save video + data (zip) to Drive or phone';
     };
+    // With Google Drive connected the zip goes to the XDab folder by itself.
+    const send = async (fromTap: boolean) => {
+      driveBtn.hidden = true;
+      driveNote.textContent = 'Sending to Google Drive…';
+      try {
+        await sendToDrive(saved.id, zipName, await build(), fromTap);
+        driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
+      } catch (e) {
+        driveNote.textContent = `Not sent to Google Drive yet: ${(e as Error).message}.`;
+        driveBtn.hidden = false;
+      }
+    };
+    driveBtn.onclick = () => void send(true);
+    if (!driveOn()) return;
+    if (driveSent(saved.id)) driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
+    else void send(false);
   });
   lookForVideo(8);
 
@@ -207,10 +224,11 @@ export function summaryScreen(app: App, input: SummaryInput) {
             )
           : h('p', { class: 'hint' }, 'No rallies were recorded.'),
       ),
+      driveNote,
       error,
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'primary', onclick: back }, asCoach ? 'Back to sessions' : 'Done'),
-        zipBtn,
+        zipBtn, driveBtn,
         h('button', { type: 'button', onclick: exportJson }, 'Export data'),
         !asCoach && h('button', { type: 'button', class: 'danger', onclick: () => void remove() }, 'Delete session'),
       ),

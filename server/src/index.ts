@@ -157,7 +157,8 @@ const routes: { method: string; path: RegExp; handler: Handler }[] = [];
 const route = (method: string, path: string, handler: Handler) =>
   routes.push({ method, path: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler });
 
-route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1' }));
+// The Google client ID is public by design (it names the app to Google); it lets phones upload to their own Drive.
+route('GET', 'health', () => ({ ok: true, mail: mailConfigured, devCodes: process.env.DEV_SHOW_CODE === '1', driveClient: process.env.GOOGLE_CLIENT_ID || null }));
 
 route('POST', 'auth/request', async (req) => {
   const body = await readJson(req);

@@ -1,3 +1,4 @@
+import { connectDrive, disconnectDrive, driveAvailable, driveOn } from '../drive';
 import type { CoachListItem, User } from '@xdab/shared';
 import { cachedUser, needsAccount, refreshUser, requestCode, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
 import type { App } from './app';
@@ -139,6 +140,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
       error, status,
     ),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
+    driveAvailable() && driveCard(),
     (user.isCoach || !!user.isAdmin) && !!user.name && h('section', { class: 'card' },
       h('h2', {}, user.isAdmin ? 'Admin' : 'Coaching'),
       h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players')),
@@ -150,4 +152,22 @@ function profile(app: App, user: User, welcome = false, message = '') {
   );
   // Pick up changes made on another device.
   void refreshUser().then((u) => { if (u && name.isConnected) { user = u; renderCoach(); } });
+}
+
+/** Turning on automatic upload of each session's video and data to the user's own Google Drive. */
+function driveCard(): HTMLElement {
+  const note = h('p', { class: 'hint', role: 'status' });
+  const btn = h('button', { type: 'button' });
+  const show = (msg = '') => {
+    btn.textContent = driveOn() ? 'Stop sending to Google Drive' : 'Connect Google Drive';
+    note.textContent = msg || (driveOn()
+      ? 'On: after each session on this phone, the video and data go to the folder "XDab" in your Drive.'
+      : 'Send each session\'s video and data to a folder called "XDab" in your own Google Drive. XDab can only see the files it puts there.');
+  };
+  btn.onclick = async () => {
+    if (driveOn()) { disconnectDrive(); return show(); }
+    try { await connectDrive(); show(); } catch (e) { show(`Not connected: ${(e as Error).message}.`); }
+  };
+  show();
+  return h('section', { class: 'card' }, h('h2', {}, 'Google Drive'), note, h('div', { class: 'actions' }, btn));
 }

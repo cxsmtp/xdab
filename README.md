@@ -135,6 +135,10 @@ analysis on a recorded clip.
   the frames are read in a background worker so none are missed.
 - Each session's video is kept on the phone (newest four) and can be downloaded
   with the data as one zip from the summary screen.
+- With `GOOGLE_CLIENT_ID` set on the server (a Google OAuth web client whose
+  allowed JavaScript origin is the site), a player can connect Google Drive on
+  the profile screen; each session's zip then uploads from the phone straight to
+  a folder "XDab" in their Drive (scope `drive.file`: only files the app made).
 - The summary says whether the session looked like shuttle feeding, one stroke
   repeated, or rallies, and how many pose readings a second the phone managed.
 - Measured on one 15-second broadcast clip of elite doubles with clean sound

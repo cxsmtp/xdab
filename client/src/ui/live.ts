@@ -4,6 +4,7 @@ import { describeStroke } from '@xdab/shared';
 import { listenToMic, listenToVideo, type HitListener } from '../audio/listener';
 import { AUTO_ACCEPT, findCourt } from '../courtFinder';
 import { currentFrame, turnedSize } from '../frame';
+import { prepareDrive } from '../drive';
 import { PoseEngine } from '../pose/engine';
 import { startRecording, type Recording } from '../videoRecorder';
 import { watchShuttle } from '../shuttle/watcher';
@@ -340,6 +341,7 @@ export async function liveScreen(app: App) {
   }, 3000);
 
   function finish() {
+    prepareDrive();
     if (stopped) return;
     stopped = true;
     clearInterval(recheck);
