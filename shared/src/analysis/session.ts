@@ -85,6 +85,10 @@ export class Session {
   /** Hits heard that no tracked player could be matched to. */
   unmatchedHits = 0;
   /** Shuttle flights followed so far. */
+  /** Each player's place on the court over time: t (s from start), x, y (m), repeated. */
+  readonly moveLog: Record<string, number[]> = {};
+  /** The clock reading at the session's first frame (same clock as the frame times), or null before it. */
+  get firstT() { return this.startT; }
   flightsSeen = 0;
   private elsewhere = new Set<number>();
   /** Paths of the flights that counted: x, y, x, y… as shares of the picture. */
@@ -158,6 +162,11 @@ export class Session {
 
     for (const p of tracked) {
       const an = this.analyzers.get(p.slot)!;
+      // Where each player stood, a few times a second, for looking at movement before and between strokes.
+      const mv = (this.moveLog[p.slot] ??= []);
+      if (mv.length < 60000 && (mv.length === 0 || t - this.startT - mv[mv.length - 3] >= 0.25) && Number.isFinite(p.court.x)) {
+        mv.push(Math.round((t - this.startT) * 100) / 100, Math.round(p.court.x * 100) / 100, Math.round(p.court.y * 100) / 100);
+      }
       const im = p.image;
       if (im[23] && im[24] && im[11] && im[12]) {
         const hy = (im[23].y + im[24].y) / 2, sy = (im[11].y + im[12].y) / 2;

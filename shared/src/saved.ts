@@ -11,6 +11,14 @@ export interface SavedSession {
   score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
   /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
   info?: { fps: number; video: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
+  /**
+   * Real clock times, so that sessions recorded on different phones (one behind each player) can be lined up.
+   * `start` is the moment every `t` in this file counts from; `video` is when the video recording began.
+   * Both are milliseconds since 1970 (UTC) by the phone's clock; `zone` is the phone's offset from UTC in minutes.
+   */
+  clock?: { start: number; video?: number; zone: number };
+  /** Each player's place on the court over time, by slot: t (s from start), x, y (m), repeated about four times a second. */
+  moves?: Record<string, number[]>;
   /** Shuttle flights seen, one row each: start time (s), points, then start and end as shares of the picture (x0, y0, x1, y1). */
   flightLog?: number[][];
   /** Paths of the shuttle flights that counted: x, y, x, y… as shares of the picture. */

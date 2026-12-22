@@ -61,6 +61,7 @@ export async function liveScreen(app: App) {
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
   // Fixed from the start so voice notes recorded during play attach to this session.
   const sessionId = crypto.randomUUID();
+  let videoBegan = 0;
 
   const stage = createStage(video, () => app.turn);
   const canvas = h('canvas', { class: 'overlay' });
@@ -344,6 +345,7 @@ export async function liveScreen(app: App) {
       if (stopped) return l.stop();
       ears = l;
       recording = startRecording(sessionId, app.stream, l.stream ?? null);
+      if (recording.active) videoBegan = Date.now();
     });
   }
 
@@ -420,6 +422,11 @@ export async function liveScreen(app: App) {
       },
       flightLog: session.flightLog,
       flightPaths: session.flightPaths,
+      moves: session.moveLog,
+      // Frame times run on the page's own clock; this turns the first one into real time.
+      ...(app.source === 'camera' && session.firstT !== null
+        ? { clock: { start: Math.round(performance.timeOrigin + session.firstT * 1000), ...(videoBegan ? { video: videoBegan } : {}), zone: -new Date().getTimezoneOffset() } }
+        : {}),
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
     };
