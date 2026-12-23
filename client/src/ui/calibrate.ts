@@ -161,9 +161,9 @@ export function calibrateScreen(app: App) {
   const fitZoom = (corners: { x: number; y: number }[]) => {
     const z = zoomRange(app.stream);
     if (autoZoom || chosen || !z || app.source !== 'camera') return;
-    // Zoom is about the middle of the picture: every corner must stay inside, with a quarter of the
+    // Zoom is about the middle of the picture: every corner must stay inside, with a good third of the
     // picture's height left above the far line for the shuttle in the air.
-    const top = Math.min(...corners.map((c) => c.y)) - 0.25;
+    const top = Math.min(...corners.map((c) => c.y)) - 0.35;
     let k = Infinity;
     for (const c of corners) k = Math.min(k, 0.46 / Math.max(0.01, Math.abs(c.x - 0.5)), c.y > 0.5 ? 0.47 / (c.y - 0.5) : Infinity);
     k = Math.min(k, top < 0.5 ? 0.5 / (0.5 - top) : Infinity, z.max / z.now);
