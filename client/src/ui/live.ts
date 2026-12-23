@@ -207,19 +207,25 @@ export async function liveScreen(app: App) {
   const tagPanel = h('div', { class: 'tags', hidden: true });
   const tagNow = h('span', { class: 'fps' });
   const current: Record<string, string> = {};
-  const TAGS: { kind: 'activity' | 'people' | 'stroke'; title: string; values: string[] }[] = [
+  const TAGS: { kind: 'activity' | 'people' | 'stroke' | 'direction'; title: string; values: string[]; many?: boolean }[] = [
     { kind: 'activity', title: 'What is going on', values: ['Match', 'Rally', 'Hand feeding', 'Racket feeding', 'Single stroke', 'Footwork only', 'Break'] },
     { kind: 'people', title: 'People on this court', values: ['1', '2', '3', '4', '5+'] },
-    { kind: 'stroke', title: 'Stroke being practised', values: ['Any', 'Smash', 'Tap smash', 'Drop', 'Clear', 'Net', 'Lift', 'Drive / flat', 'Defence', 'Serve'] },
+    // The names used on court. Several can be on at once: a practice rally is usually toss and drop, or smash and defence.
+    { kind: 'stroke', title: 'Strokes being practised (pick all that apply)', many: true, values: ['Toss', 'Drop', 'Smash', 'Half smash', 'Flat', 'Net', 'Lift', 'Defence', 'Serve'] },
+    { kind: 'direction', title: 'Direction', values: ['Straight', 'Cross', 'Both'] },
   ];
   for (const g of TAGS) {
     const row = h('div', { class: 'seg' });
+    const on = new Set<string>();
     for (const v of g.values) {
       const b = h('button', { type: 'button', onclick: () => {
-        current[g.kind] = v;
-        marks.push({ t: session.elapsed, kind: g.kind, value: v });
-        row.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-        tagNow.textContent = ['activity', 'people', 'stroke'].map((k) => current[k]).filter(Boolean).join(' · ');
+        if (!g.many) on.clear();
+        if (g.many && on.has(v)) on.delete(v); else on.add(v);
+        const value = g.values.filter((x) => on.has(x)).join(' + ') || 'Any';
+        current[g.kind] = value;
+        marks.push({ t: session.elapsed, kind: g.kind, value });
+        [...row.querySelectorAll('button')].forEach((x) => x.classList.toggle('on', on.has(x.textContent ?? '')));
+        tagNow.textContent = ['activity', 'people', 'stroke', 'direction'].map((k) => current[k]).filter(Boolean).join(' · ');
       } }, v);
       row.append(b);
     }

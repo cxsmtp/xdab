@@ -3,13 +3,13 @@ import type { StrokeEvent, StrokeType } from './types';
 export const STROKE_LABEL: Record<StrokeType, string> = {
   'serve-low': 'Low serve',
   'serve-high': 'High serve',
-  clear: 'Clear',
+  clear: 'Toss',
   smash: 'Smash',
   drop: 'Drop',
-  drive: 'Drive',
+  drive: 'Flat',
   block: 'Block',
   'net-kill': 'Net kill',
-  'net-shot': 'Net shot',
+  'net-shot': 'Net',
   lift: 'Lift',
 };
 

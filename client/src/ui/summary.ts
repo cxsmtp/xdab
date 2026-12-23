@@ -1,6 +1,5 @@
-import { driveOn, driveSent, sendToDrive } from '../drive';
+import { driveOn, driveSent, sendToDrive, sessionZip } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
-import { zip } from '../zip';
 import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
 import { cachedUser, syncAll, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession, saveSession } from '../storage';
@@ -244,11 +243,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
     }
     retryBtn.onclick = () => void keepOnServer(video, 2);
     void keepOnServer(video, 6);
-    const build = () => zip([
-      { name: `xdab-session-${saved.id}.json`, data: new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' }) },
-      { name: `xdab-video-${saved.id}.${video.type.includes('mp4') ? 'mp4' : 'webm'}`, data: video },
-      ...(mapBlob ? [{ name: `xdab-shuttle-${saved.id}.jpg`, data: mapBlob }] : []),
-    ]);
+    const build = () => sessionZip(saved, video, mapBlob);
     zipBtn.hidden = false;
     zipBtn.onclick = async () => {
       zipBtn.disabled = true;
@@ -281,7 +276,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
       }
       driveNote.textContent = 'Sending to Google Drive…';
       try {
-        await sendToDrive(saved.id, await build());
+        await sendToDrive(saved.id, build);
         driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
       } catch (e) {
         driveNote.textContent = `Not sent to Google Drive yet: ${(e as Error).message}.`;
@@ -357,7 +352,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
           h('p', {}, `The opponent sent the shuttle most to your ${m.gotTop}.`),
           h('p', {}, m.sentTop ? `You hit most to their ${m.sentTop}.` : 'Where your shots went is not known yet: the shuttle was not followed far enough after any stroke.'),
           m.sentTop && m.sentTotal < m.got.reduce((a, b) => a + b, 0)
-            ? h('p', { class: 'hint' }, `The second map covers ${m.sentTotal} of your ${m.got.reduce((a, b) => a + b, 0)} strokes: only those whose shuttle was followed. Depth is taken from the kind of stroke (a drop lands at the front, a clear at the back).`) : null,
+            ? h('p', { class: 'hint' }, `The second map covers ${m.sentTotal} of your ${m.got.reduce((a, b) => a + b, 0)} strokes: only those whose shuttle was followed. Depth is taken from the kind of stroke (a drop lands at the front, a toss at the back).`) : null,
         );
       }) : []),
       h('section', { class: 'card' },

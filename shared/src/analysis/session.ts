@@ -418,6 +418,10 @@ export class Session {
     const c = CFG.shuttle, H = this.toImage;
     const last = f.points[f.points.length - 1];
     if (!H || ev.type.startsWith('serve') || last.t - f.points[0].t < c.dirMinDur) return;
+    // Left and right in the picture only mean left and right on the court when the camera looks down
+    // the court from behind a baseline. From the side or a corner, a shuttle in the air cannot be placed.
+    const n0 = applyH(H, { x: 0, y: NET_Y }), n1 = applyH(H, { x: COURT_W, y: NET_Y });
+    if (Math.abs(n1.y - n0.y) > 0.3 * Math.abs(n1.x - n0.x)) return;
     const xi = last.x / width;
     const across = (depth: number) => {
       const a = applyH(H, { x: 0, y: depth }).x, b = applyH(H, { x: COURT_W, y: depth }).x;

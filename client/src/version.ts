@@ -18,7 +18,7 @@ let checkedAt = 0;
 
 const scriptOf = (html: string) => /<script[^>]+src="([^"]+)"/.exec(html)?.[1] ?? '';
 
-export async function loadNewerVersion() {
+export async function loadNewerVersion(busy: () => boolean = () => false) {
   if (Date.now() - checkedAt < 60_000) return;
   checkedAt = Date.now();
   try {
@@ -28,6 +28,7 @@ export async function loadNewerVersion() {
     if (!res.ok) return;
     const theirs = scriptOf(await res.text());
     // Reload once per newer version at most, in case the page itself is cached somewhere on the way.
+    if (busy()) { checkedAt = 0; return; } // a video is on its way to the Drive: do not cut it off
     if (theirs && theirs !== mine && sessionStorage.getItem('xdab.reloaded') !== theirs) {
       sessionStorage.setItem('xdab.reloaded', theirs);
       location.reload();
