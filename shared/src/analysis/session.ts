@@ -621,9 +621,12 @@ export class Session {
    */
   private judgeByReaction() {
     const t0 = this.startT ?? 0;
-    const found = reactions(this.strokes.map((s) => ({ t: s.t - t0, x: s.court.x, y: s.court.y })), this.moveLog);
-    this.strokes.forEach((s, i) => {
+    // Strokes found from the shuttle alone are added late with an earlier time: put them in time order first.
+    const inOrder = [...this.strokes].sort((a, b) => a.t - b.t);
+    const found = reactions(inOrder.map((s) => ({ t: s.t - t0, x: s.court.x, y: s.court.y })), this.moveLog);
+    inOrder.forEach((s, i) => {
       const r = found[i];
+      // A feeder stands still, so only a receiver who really moved counts.
       if (!r || s.to || (r.how === 'move' && r.moved < 1)) return;
       s.to = r.to;
       if (s.dir) return; // the shuttle's own flight is the better witness

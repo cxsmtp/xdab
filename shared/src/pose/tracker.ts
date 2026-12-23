@@ -22,6 +22,9 @@ export class Tracker {
 
   constructor(private toCourt: Homography, private format: Format) {}
 
+  /** The court outline moved in the picture (the phone shifted): players keep their slots. */
+  setCourt(toCourt: Homography) { this.toCourt = toCourt; }
+
   update(poses: RawPose[], t: number): TrackedPose[] {
     const bySide: Record<Side, Candidate[]> = { near: [], far: [] };
     const m = CFG.track.courtMargin;

@@ -200,15 +200,18 @@ export function summaryScreen(app: App, input: SummaryInput) {
       out.append(
         h('p', {}, `${r.rallies.count} rallies seen from both ends in ${fmtTime(r.overlap)}. Longest ${r.rallies.longest} strokes, average ${r.rallies.average}.`),
         table(me, r.replies.a) ?? '', table(otherName, r.replies.b) ?? '',
-        h('p', { class: 'hint' }, `Each phone supplies its own near player's strokes. The two phones' clocks were ${Math.abs(r.clockShift).toFixed(1)} s apart by this reckoning, so the reply times are good to about half a second.`),
+        h('p', { class: 'hint' }, `Each phone supplies its own near player's strokes. This relies on the two phones' clocks agreeing to within about half a second, as phones on a network normally do; if they do not, replies are matched to the wrong stroke.`),
       );
     }
     pairCard.querySelector('.pair-out')?.remove();
     out.className = 'pair-out';
     pairCard.append(out);
   };
-  if (getToken() && saved.clock) void overlapping(saved.id).then((r) => {
-    if (!r.ok || !r.data.length) return;
+  // Straight after a session its data is still on its way to the server, so the question is asked again a little later.
+  const askPair = (triesLeft: number) => void overlapping(saved.id).then((r) => {
+    if (!pairCard.isConnected) return;
+    if (!r.ok) return void (triesLeft > 0 && setTimeout(() => askPair(triesLeft - 1), 6000));
+    if (!r.data.length || !pairCard.hidden) return;
     pairCard.hidden = false;
     pairCard.append(h('h2', {}, 'Both ends'), h('p', { class: 'hint' }, 'Recorded at the same time on another phone. Pick one to join the two into one exchange.'),
       h('div', { class: 'seg' }, ...r.data.map((o) => h('button', { type: 'button', onclick: async () => {
@@ -216,6 +219,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         if (got.ok) showPair(got.data, got.data.setup.usNames[0] || o.owner);
       } }, `${o.owner} · ${new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${fmtTime(o.duration)}`))));
   });
+  if (getToken() && saved.clock) askPair(3);
 
   // A picture of each coached player taken during the session, with a name that can be filled in afterwards.
   const whoCard = h('section', { class: 'card', hidden: !saved.photos || !Object.keys(saved.photos).length });

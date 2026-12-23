@@ -73,6 +73,9 @@ export function openDb(dataDir: string): DatabaseSync {
   if (!cols.some((c) => c.name === 'hand')) db.exec("ALTER TABLE users ADD COLUMN hand TEXT NOT NULL DEFAULT 'auto'");
   // An academy: a head coach, the coaches under them (head_id), and managers who see what the head coach sees.
   if (!cols.some((c) => c.name === 'head_id')) db.exec('ALTER TABLE users ADD COLUMN head_id TEXT');
+  // An invitation into an academy that the person has not accepted yet: it opens nothing until they do.
+  if (!cols.some((c) => c.name === 'invite_head')) db.exec("ALTER TABLE users ADD COLUMN invite_head TEXT");
+  if (!cols.some((c) => c.name === 'invite_role')) db.exec("ALTER TABLE users ADD COLUMN invite_role TEXT");
   if (!cols.some((c) => c.name === 'is_manager')) db.exec('ALTER TABLE users ADD COLUMN is_manager INTEGER NOT NULL DEFAULT 0');
   return db;
 }

@@ -147,6 +147,7 @@ function toUser(u: Row): User {
     isAdmin: isAdmin(u),
     isManager: u.is_manager === 1 && !!u.head_id,
     head: u.head_id ? ((h) => (h ? { id: h.id as string, name: h.name as string } : null))(get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.head_id as string)) : null,
+    invite: u.invite_head ? ((h) => (h ? { head: h.name as string, role: u.invite_role === 'manager' ? 'manager' as const : 'coach' as const } : null))(get('SELECT name FROM users WHERE id = ? AND is_coach = 1 AND head_id IS NULL', u.invite_head as string)) : null,
     hand: cleanHand(u.hand),
     coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
   };
@@ -267,8 +268,19 @@ route('PATCH', 'me', async (req) => {
     if (!body.isCoach) {
       run('UPDATE users SET coach_id = NULL WHERE coach_id = ?', user.id as string);
       run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE head_id = ?', user.id as string);
+      run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE invite_head = ?', user.id as string);
       if (user.is_manager !== 1) run('UPDATE users SET head_id = NULL WHERE id = ?', user.id as string);
     }
+  }
+  // Answering a head coach's invitation. Accepting is what opens this person's sessions (and, for a coach, their players) to the academy.
+  if ('invite' in body) {
+    const me = get('SELECT * FROM users WHERE id = ?', user.id as string)!;
+    const head = me.invite_head ? get('SELECT id FROM users WHERE id = ? AND is_coach = 1 AND head_id IS NULL', me.invite_head as string) : undefined;
+    if (body.invite === 'accept' && head && !me.head_id && !get('SELECT id FROM users WHERE head_id = ?', user.id as string)) {
+      if (me.invite_role === 'manager') run('UPDATE users SET head_id = ?, is_manager = 1 WHERE id = ?', head.id as string, user.id as string);
+      else run('UPDATE users SET head_id = ?, is_manager = 0, is_coach = 1 WHERE id = ?', head.id as string, user.id as string);
+    } else if (body.invite === 'accept') fail(409, 'this invitation can no longer be accepted');
+    run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE id = ?', user.id as string);
   }
   // A coach joins an academy by choosing its head coach; that lets the head coach and managers see this coach's players.
   if ('headId' in body) {
@@ -332,6 +344,9 @@ route('GET', 'academy', (req): { head: { id: string; name: string } | null; canE
     `SELECT u.id, u.name, u.email, u.is_manager, (SELECT COUNT(*) FROM users p WHERE p.coach_id = u.id) AS players
        FROM users u WHERE u.head_id = ? ORDER BY u.is_manager DESC, u.name`, headId,
   ).map((m): AcademyMember => ({ id: m.id as string, name: (m.name as string) || (m.email as string).split('@')[0], role: m.is_manager === 1 ? 'manager' : 'coach', players: m.players as number }));
+  // People invited and not yet in: only the head coach sees these, by the name the head coach gave or the start of the email typed.
+  if (headId === user.id) for (const m of all('SELECT id, name, email, invite_role FROM users WHERE invite_head = ? ORDER BY name', headId))
+    members.push({ id: m.id as string, name: (m.name as string) || (m.email as string).split('@')[0], role: m.invite_role === 'manager' ? 'manager' : 'coach', players: 0, pending: true });
   return { head: { id: head.id as string, name: head.name as string }, canEdit: headId === user.id && !user.head_id, members };
 });
 
@@ -342,34 +357,38 @@ function headCoach(req: IncomingMessage): Row {
   return user;
 }
 
-/** The head coach adds a coach or a manager. A new email gets a profile; an existing person can be made manager. */
+/**
+ * The head coach invites a coach or a manager by email. Nothing is shared until that person signs in with
+ * the email and accepts. The answer is the same whether or not the email has a profile, so this cannot be
+ * used to find out who has an account.
+ */
 route('POST', 'academy/members', async (req) => {
   const user = headCoach(req);
+  limit(`invite:${user.id}`, 30, 60 * 60_000);
   const body = await readJson(req);
   const role = body.role === 'manager' ? 'manager' : 'coach';
   const email = String(body.email ?? '').trim().toLowerCase();
   if (!EMAIL.test(email) || email.length > 200) fail(400, 'enter a valid email address');
-  const existing = get('SELECT * FROM users WHERE email = ?', email);
-  if (existing) {
-    if (existing.id === user.id) fail(400, 'that is you');
-    if (existing.head_id && existing.head_id !== user.id) fail(409, 'that person already belongs to another academy');
-    // An existing coach joins by choosing their head coach themselves: it opens their players to the academy.
-    if (existing.is_coach === 1 && existing.head_id !== user.id) fail(409, 'that person is a coach with a profile already. Ask them to open their profile and choose you under "My head coach".');
-    if (role === 'coach' && existing.head_id !== user.id) fail(409, 'that person already has a profile. Ask them to open their profile and choose you under "My head coach".');
-    run('UPDATE users SET head_id = ?, is_manager = ? WHERE id = ?', user.id as string, role === 'manager' ? 1 : 0, existing.id as string);
-    return { id: existing.id as string, name: existing.name as string };
-  }
   const name = cleanName(body.name);
-  const id = randomUUID();
-  run('INSERT INTO users (id, email, name, is_coach, hand, created_at, head_id, is_manager) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    id, email, name, role === 'coach' ? 1 : 0, 'auto', new Date().toISOString(), user.id as string, role === 'manager' ? 1 : 0);
-  return { id, name };
+  if (email === user.email) fail(400, 'that is you');
+  const existing = get('SELECT * FROM users WHERE email = ?', email);
+  if (!existing) {
+    run('INSERT INTO users (id, email, name, is_coach, hand, created_at, invite_head, invite_role) VALUES (?, ?, ?, 0, ?, ?, ?, ?)',
+      randomUUID(), email, name, 'auto', new Date().toISOString(), user.id as string, role);
+  } else if (existing.head_id === user.id) {
+    // Already in this academy: the head coach may change their role between coach and manager.
+    run('UPDATE users SET is_manager = ?, is_coach = CASE WHEN ? = 1 THEN is_coach ELSE 1 END WHERE id = ?', role === 'manager' ? 1 : 0, role === 'manager' ? 1 : 0, existing.id as string);
+  } else if (!existing.head_id) {
+    run('UPDATE users SET invite_head = ?, invite_role = ? WHERE id = ?', user.id as string, role, existing.id as string);
+  }
+  return { ok: true };
 });
 
 route('DELETE', 'academy/members/:id', (req, _res, [id]) => {
   const user = headCoach(req);
-  if (!get('SELECT id FROM users WHERE id = ? AND head_id = ?', id, user.id as string)) fail(404, 'not in your academy');
-  run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE id = ?', id);
+  if (get('SELECT id FROM users WHERE id = ? AND head_id = ?', id, user.id as string)) run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE id = ?', id);
+  else if (get('SELECT id FROM users WHERE id = ? AND invite_head = ?', id, user.id as string)) run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE id = ?', id);
+  else fail(404, 'not in your academy');
   return { ok: true };
 });
 
@@ -426,7 +445,7 @@ route('GET', 'sessions/:id/overlapping', (req, _res, [id]) => {
   const rows = all(
     `SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, s.user_id, o.name AS owner_name, o.coach_id AS owner_coach, o.head_id AS owner_head
        FROM sessions s JOIN users o ON o.id = s.user_id
-      WHERE s.id != ? AND s.date > ? AND s.date < ? ORDER BY s.date DESC LIMIT 200`,
+      WHERE s.id != ? AND s.date > ? AND s.date < ? ORDER BY s.date ASC LIMIT 2000`,
     id, new Date(start).toISOString(), new Date(end + 4 * 3600_000).toISOString());
   return rows
     .filter((r) => r.user_id === user.id || isAdmin(user) || oversees(user, { id: r.user_id, coach_id: r.owner_coach, head_id: r.owner_head }))
@@ -448,10 +467,14 @@ route('PUT', 'sessions/:id', async (req, _res, [id]) => {
   let owner = user.id as string;
   if (typeof body.playerId === 'string' && body.playerId !== owner) {
     if (!looksAfter(user, body.playerId) || !get('SELECT id FROM users WHERE id = ?', body.playerId)) fail(404, 'player not found');
+    if (!isAdmin(user) && user.is_coach !== 1) fail(403, 'only a coach records sessions for a player');
     owner = body.playerId;
   }
-  const existing = get('SELECT user_id FROM sessions WHERE id = ?', id);
+  const existing = get('SELECT user_id, data FROM sessions WHERE id = ?', id);
   if (existing && existing.user_id !== owner) fail(403, 'this session belongs to another account');
+  // A session already stored for someone else is only replaced by whoever recorded it.
+  if (existing && owner !== user.id && !isAdmin(user) && (JSON.parse(existing.data as string) as { recordedBy?: string }).recordedBy !== user.id) fail(403, 'only whoever recorded this session can change it');
+  if (owner !== user.id) body.recordedBy = user.id; else delete body.recordedBy;
   delete body.owner;
   const sm = summary as { duration: number; strokeTotal: { us: number } };
   const st = setup as { mode: string; format: string };

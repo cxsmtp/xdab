@@ -170,6 +170,10 @@ export function calibrateScreen(app: App) {
     if (!(k >= 1.2)) return;
     autoZoom = { from: z.now, to: Math.round(z.now * k * 10) / 10, until: performance.now() + 3500, kept: false };
     found = null; last = null; misses = 0;
+    title.textContent = 'Zooming in on your court…';
+    hint.textContent = 'One moment.';
+    showOverlay(false);
+    refreshStart();
     void setZoom(app.stream, autoZoom.to, false);
   };
 
@@ -239,7 +243,8 @@ export function calibrateScreen(app: App) {
           : 'Check the outline sits on your court, then start. Drag a dot if it needs adjusting.';
       } else if (autoZoom && !autoZoom.kept) {
         // Just zoomed in: give the court a moment to be found again; if it is not, go back to the picture that worked.
-        if (performance.now() > autoZoom.until) { void setZoom(app.stream, autoZoom.from, false); autoZoom.to = autoZoom.from; autoZoom.kept = true; misses = 0; }
+        if (chosen) autoZoom.kept = true; // the user picked a lens or zoom meanwhile: theirs stands
+        else if (performance.now() > autoZoom.until) { void setZoom(app.stream, autoZoom.from, false); autoZoom.to = autoZoom.from; autoZoom.kept = true; misses = 0; }
       } else if (++misses >= 6) {
         if (!scores.has(id)) scores.set(id, 0);
         if (app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();

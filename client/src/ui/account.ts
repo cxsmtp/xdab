@@ -123,7 +123,9 @@ function profile(app: App, user: User, welcome = false, message = '') {
 
   // A coach can work under a head coach: that opens this coach's players to the head coach and the academy's managers.
   const headBox = h('div', { class: 'field' });
-  if (user.isManager && user.head) headBox.replaceChildren(h('p', {}, 'You are a manager for ', h('strong', {}, user.head.name), '\u2019s academy. You see every player and session in it.'));
+  if (user.isManager && user.head) headBox.replaceChildren(
+    h('p', {}, 'You are a manager for ', h('strong', {}, user.head.name), '\u2019s academy. You see every player and session in it; the head coach and other managers can see your own sessions.'),
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: () => void apply({ headId: null }, 'You left the academy.') }, 'Leave academy')));
   else if (user.head) headBox.replaceChildren(
     h('p', {}, 'Your head coach: ', h('strong', {}, user.head.name), '. They and the academy\u2019s managers can see your players\u2019 sessions.'),
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: () => void apply({ headId: null }, 'You left the academy. Your players stay with you.') }, 'Leave academy')));
@@ -150,6 +152,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
         e.preventDefault();
         const n = name.value.trim();
         if (!n) return void (error.textContent = 'Please enter your name.');
+        if (user.isCoach && !coachToggle.checked && !confirm('Stop being a coach? Your players will no longer be linked to you, and any academy you head is closed.')) return;
         void apply({ name: n, isCoach: coachToggle.checked, hand: hand.value as 'R' | 'L' | 'auto' }, 'Saved.');
       },
     },
@@ -161,8 +164,16 @@ function profile(app: App, user: User, welcome = false, message = '') {
       h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary' }, 'Save')),
       error, status,
     ),
+    !!user.invite && h('section', { class: 'card' },
+      h('h2', {}, 'Invitation'),
+      h('p', {}, h('strong', {}, user.invite.head), user.invite.role === 'manager'
+        ? ' invites you to manage their academy. If you accept, you will see every player and session in it, and the head coach and managers will see your own sessions.'
+        : ' invites you to coach in their academy. If you accept, the head coach and the academy\u2019s managers will see your players\u2019 sessions and your own.'),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'primary', onclick: () => void apply({ invite: 'accept' }, 'You joined the academy.') }, 'Accept'),
+        h('button', { type: 'button', onclick: () => void apply({ invite: 'decline' }, 'Invitation declined.') }, 'Decline'))),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
-    (user.isCoach || !!user.isManager) && h('section', { class: 'card' }, h('h2', {}, user.isManager ? 'Academy' : 'My head coach'), headBox),
+    (user.isCoach || !!user.isManager) && h('section', { class: 'card' }, h('h2', {}, user.isManager ? 'My academy role' : 'My head coach'), headBox),
     !!user.isAdmin && driveCard(),
     (user.isCoach || !!user.isAdmin || !!user.isManager) && !!user.name && h('section', { class: 'card' },
       h('h2', {}, user.isAdmin ? 'Admin' : user.isManager ? 'Academy' : 'Coaching'),

@@ -209,14 +209,28 @@ describe('academy: head coach, coaches under them, manager', () => {
     // The head coach adds a junior coach and a manager by email; they sign in later with that email.
     expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'junior@example.com', name: 'Junior', role: 'coach' } })).status).toBe(200);
     expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'manager@example.com', name: 'Manager', role: 'manager' } })).status).toBe(200);
-    const junior = await signIn('junior@example.com', 'Junior');
+    // Nothing is shared until the invited person accepts.
+    const victim = await signIn('victim@example.com', 'Victim');
+    const vid = randomUUID();
+    expect((await call('PUT', `sessions/${vid}`, { token: victim.token, body: session(vid) })).status).toBe(200);
+    expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'victim@example.com', name: 'x', role: 'manager' } })).body).toEqual({ ok: true });
+    expect((await call('GET', `sessions/${vid}`, { token: head.token })).status).toBe(404);
+    expect((await call('GET', 'me', { token: victim.token })).body.invite).toEqual({ head: 'Head', role: 'manager' });
+    expect((await call('PATCH', 'me', { token: victim.token, body: { invite: 'decline' } })).body.invite).toBeNull();
+    expect((await call('PATCH', 'me', { token: victim.token, body: { invite: 'accept' } })).status).toBe(409);
+    expect((await call('GET', `sessions/${vid}`, { token: head.token })).status).toBe(404);
+
+    let junior = await signIn('junior@example.com', 'Junior');
     const junior2 = await signIn('junior2@example.com', 'Junior two', { isCoach: true });
-    const manager = await signIn('manager@example.com', 'Manager');
+    let manager = await signIn('manager@example.com', 'Manager');
+    expect(junior.user.head).toBeNull();
+    expect(junior.user.invite).toEqual({ head: 'Head', role: 'coach' });
+    junior = { ...junior, user: (await call('PATCH', 'me', { token: junior.token, body: { invite: 'accept' } })).body };
+    manager = { ...manager, user: (await call('PATCH', 'me', { token: manager.token, body: { invite: 'accept' } })).body };
     expect(junior.user.isCoach).toBe(true);
     expect(junior.user.head.name).toBe('Head');
     expect(manager.user.isManager).toBe(true);
-    // An existing coach joins by choosing the head coach themselves.
-    expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'junior2@example.com', name: 'x', role: 'coach' } })).status).toBe(409);
+    // A coach can also join by choosing the head coach themselves.
     expect((await call('PATCH', 'me', { token: junior2.token, body: { headId: head.user.id } })).status).toBe(200);
 
     fromAddress = '10.9.9.2';
@@ -241,6 +255,15 @@ describe('academy: head coach, coaches under them, manager', () => {
     }
     expect(await sees(other, ids.p1)).toBe(false);
     expect(await sees(p1, ids.p2)).toBe(false);
+
+    // A manager looks but does not record or overwrite.
+    expect((await call('PUT', `sessions/${ids.p1}`, { token: manager.token, body: { ...session(ids.p1), playerId: p1.user.id } })).status).toBe(403);
+    // A coach records for their player, but cannot overwrite what the player recorded themselves.
+    const rec = randomUUID();
+    expect((await call('PUT', `sessions/${rec}`, { token: junior.token, body: { ...session(rec), playerId: p1.user.id } })).status).toBe(200);
+    expect((await call('PUT', `sessions/${rec}`, { token: junior.token, body: { ...session(rec), playerId: p1.user.id } })).status).toBe(200);
+    expect((await call('PUT', `sessions/${ids.p1}`, { token: junior.token, body: { ...session(ids.p1), playerId: p1.user.id } })).status).toBe(403);
+    expect((await call('PUT', `sessions/${rec}`, { token: head.token, body: { ...session(rec), playerId: p1.user.id } })).status).toBe(403);
 
     // Only the head coach changes the academy.
     const academy = await call('GET', 'academy', { token: manager.token });

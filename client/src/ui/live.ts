@@ -51,12 +51,16 @@ export async function liveScreen(app: App) {
   const engine = await warmEngine(setup);
   const session = new Session(setup);
   // The court outline can be found again mid-session (the phone was turned), so these are replaceable.
-  let tracker: Tracker, finder: PlayerFinder, lines: ReturnType<typeof projectLines>;
+  let tracker!: Tracker, finder!: PlayerFinder, lines: ReturnType<typeof projectLines>;
   const useCourt = () => {
     const H = courtHomography(app.corners)!;
     const size = turnedSize(video, app.turn);
-    tracker = new Tracker(H.toCourt, setup.format);
-    finder = new PlayerFinder(H.toImage, H.toCourt, size.width / size.height, setup.format === 'singles' ? 1 : 2);
+    // When the outline only shifts (a hand-held phone), the players being followed are kept.
+    if (tracker && finder) { tracker.setCourt(H.toCourt); finder.setCourt(H.toImage, H.toCourt); }
+    else {
+      tracker = new Tracker(H.toCourt, setup.format);
+      finder = new PlayerFinder(H.toImage, H.toCourt, size.width / size.height, setup.format === 'singles' ? 1 : 2);
+    }
     lines = projectLines(H.toImage);
     session.toImage = H.toImage;
     finder.coachFar = session.usSide === 'far';
@@ -443,7 +447,8 @@ export async function liveScreen(app: App) {
   const lookAgain = () => {
     if (stopped) return;
     recheck = window.setTimeout(lookAgain, unsettled > 0 ? 500 : 1500);
-    if (relocating || video.paused) return;
+    // A court the user placed by hand is theirs: it is not moved for them.
+    if (relocating || video.paused || app.diag?.byHand) return;
     const d = findCourt(video, app.turn);
     const sure = !!d && d.confidence > AUTO_ACCEPT;
     const far = (a: { x: number; y: number }[], b: { x: number; y: number }[]) => Math.max(...a.map((c, i) => Math.hypot(c.x - b[i].x, c.y - b[i].y)));
@@ -559,7 +564,7 @@ export async function liveScreen(app: App) {
       ...(marks.length ? { marks } : {}),
       // Frame times run on the page's own clock; this turns the first one into real time.
       ...(app.source === 'camera' && session.firstT !== null
-        ? { clock: { start: Math.round(performance.timeOrigin + session.firstT * 1000), ...(videoBegan ? { video: videoBegan } : {}), zone: -new Date().getTimezoneOffset() } }
+        ? { clock: { start: Math.round(Date.now() - (performance.now() - session.firstT * 1000)), ...(videoBegan ? { video: videoBegan } : {}), zone: -new Date().getTimezoneOffset() } }
         : {}),
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
       score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,

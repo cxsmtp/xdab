@@ -59,9 +59,9 @@ export async function coachScreen(app: App, player?: PlayerListItem) {
     if (!r.ok) return void body.replaceChildren(h('p', { class: 'error' }, r.error));
     const academy: Academy | null = ac && ac.ok ? ac.data : null;
     if (academy && (academy.canEdit || academy.members.length)) academyBox.replaceChildren(academyCard(app, academy));
-    const coaches = academy ? [...(academy.head ? [academy.head] : []), ...academy.members.filter((m) => m.role === 'coach')] : [];
+    const coaches = academy ? [...(academy.head ? [academy.head] : []), ...academy.members.filter((m) => m.role === 'coach' && !m.pending)] : [];
     // Coaches and managers are listed in the academy card; here they only appear once they have sessions of their own.
-    const staff = new Set(academy?.members.map((m) => m.id) ?? []);
+    const staff = new Set(academy?.members.filter((m) => !m.pending).map((m) => m.id) ?? []);
     r.data = r.data.filter((p) => !staff.has(p.id) || p.sessions > 0);
     const several = new Set(r.data.map((p) => p.coach?.id ?? '')).size > 1;
     const row = (p: PlayerListItem) =>
@@ -73,7 +73,7 @@ export async function coachScreen(app: App, player?: PlayerListItem) {
         // The head coach can hand a player to another coach of the academy.
         academy?.canEdit && coaches.length > 1 && p.coach && coaches.some((c) => c.id === p.coach!.id) && h('select', {
           'aria-label': `Coach of ${p.name}`,
-          onchange: async (e: Event) => { const to = (e.target as HTMLSelectElement).value; const m = await movePlayer(p.id, to); if (m.ok) void coachScreen(app); },
+          onchange: async (e: Event) => { const sel = e.target as HTMLSelectElement; const m = await movePlayer(p.id, sel.value); if (m.ok) void coachScreen(app); else { sel.value = p.coach!.id; alert(m.error); } },
         }, ...coaches.map((c) => h('option', { value: c.id, selected: c.id === p.coach!.id }, c.id === me?.id ? 'With me' : `With ${c.name}`))),
       );
     // Seen from the head coach: players under each coach in turn.
@@ -121,12 +121,12 @@ function academyCard(app: App, a: Academy): HTMLElement {
   const msg = h('p', { class: 'hint', role: 'status' });
   const list = h('ul', { class: 'history' }, ...a.members.map((m) =>
     h('li', { class: 'row' },
-      h('span', {}, h('strong', {}, m.name), ' ', h('span', { class: 'hint' }, m.role === 'manager' ? 'Manager · sees everything' : `Coach · ${m.players} player${m.players === 1 ? '' : 's'}`)),
+      h('span', {}, h('strong', {}, m.name), ' ', h('span', { class: 'hint' }, m.pending ? `Invited as ${m.role} · waiting for them to accept` : m.role === 'manager' ? 'Manager · sees everything' : `Coach · ${m.players} player${m.players === 1 ? '' : 's'}`)),
       a.canEdit && h('button', { type: 'button', class: 'danger', onclick: async () => {
-        if (!confirm(`Remove ${m.name} from the academy? ${m.role === 'manager' ? 'They will no longer see any players.' : 'You will no longer see their players.'}`)) return;
+        if (!m.pending && !confirm(`Remove ${m.name} from the academy? ${m.role === 'manager' ? 'They will no longer see any players.' : 'You will no longer see their players.'}`)) return;
         const r = await removeMember(m.id);
         if (r.ok) void coachScreen(app); else msg.textContent = r.error;
-      } }, 'Remove'))));
+      } }, m.pending ? 'Cancel' : 'Remove'))));
   const card = h('section', { class: 'card' },
     h('h2', {}, a.canEdit ? 'My academy' : `${a.head?.name ?? ''}\u2019s academy`),
     a.members.length ? list : h('p', { class: 'hint' }, 'No coaches or managers yet.'));
@@ -140,14 +140,14 @@ function academyCard(app: App, a: Academy): HTMLElement {
         e.preventDefault();
         const r = await addMember(email.value.trim(), name.value.trim(), role.value as 'coach' | 'manager');
         if (!r.ok) return void (msg.textContent = r.error);
-        void coachScreen(app);
+        void coachScreen(app).then(() => { const s = app.root.querySelector('[data-invited]'); if (s) s.textContent = 'Invitation saved. They will see it in their profile when they sign in with that email, and join once they accept.'; });
       },
     },
-      h('h3', {}, 'Add a coach or a manager'),
-      h('p', { class: 'hint' }, 'They sign in with this email. You see every player of every coach here; each coach sees only their own. A coach who already has a profile joins by choosing you under "My head coach" in their profile.'),
+      h('h3', {}, 'Invite a coach or a manager'),
+      h('p', { class: 'hint' }, 'They sign in with this email and accept the invitation in their profile. Then you see every player of every coach here; each coach sees only their own; a manager sees what you see.'),
       email, name, role,
-      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary' }, 'Add to academy'))));
+      h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary' }, 'Send invitation'))));
   }
-  card.append(msg);
+  card.append(msg, h('p', { class: 'hint', role: 'status', 'data-invited': '1' }));
   return card;
 }

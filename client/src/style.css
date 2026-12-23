@@ -218,3 +218,6 @@ canvas.court { max-width: 100%; height: auto; border-radius: 8px; }
 }
 select { font: inherit; color: var(--text); min-height: 44px; width: 100%; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); }
 .history li.row select, .history li select { width: auto; min-height: 36px; }
+/* The top row never runs under the buttons on the right, whatever the screen: it wraps instead. */
+.hud.top { left: 8px; transform: none; flex-wrap: wrap; max-width: calc(100% - 160px); }
+.hud.top .fps { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

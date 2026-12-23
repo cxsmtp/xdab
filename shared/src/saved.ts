@@ -35,6 +35,8 @@ export interface SavedSession {
   owner?: { id: string; name: string };
   /** Set when a coach or admin recorded this session for one of their players. */
   playerId?: string;
+  /** Set by the server: who recorded this session, when it was not the player. */
+  recordedBy?: string;
   playerName?: string;
 }
 
@@ -88,6 +90,8 @@ export interface User {
   head?: { id: string; name: string } | null;
   /** Sees everything the head coach sees, without being able to change the academy. */
   isManager?: boolean;
+  /** A head coach has asked this person to join their academy; nothing is shared until they accept. */
+  invite?: { head: string; role: 'coach' | 'manager' } | null;
 }
 
 /** Someone in a head coach's academy: a coach under them, or a manager. */
@@ -96,6 +100,8 @@ export interface AcademyMember {
   name: string;
   role: 'coach' | 'manager';
   players: number;
+  /** Invited, not yet accepted: they see nothing and share nothing so far. */
+  pending?: boolean;
 }
 
 export interface CoachListItem {

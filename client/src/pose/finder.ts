@@ -42,6 +42,14 @@ export class PlayerFinder {
 
   /** `aspect` is frame width / height; `perSide` is 1 for singles, 2 for doubles. */
   constructor(toImage: Homography, private toCourt: Homography, private aspect: number, private perSide: number) {
+    this.setCourt(toImage, toCourt);
+  }
+
+  /** The court outline moved in the picture: the search windows follow, the players being followed are kept. */
+  setCourt(toImage: Homography, toCourt: Homography) {
+    this.toCourt = toCourt;
+    this.tiles = [];
+    const aspect = this.aspect;
     for (const far of [true, false]) {
       const r = halfRegion(toImage, far, aspect);
       const w = Math.min(r.w, r.h / aspect); // a square in pixels
@@ -65,9 +73,11 @@ export class PlayerFinder {
     const attend = rest && performance.now() < this.attendUntil;
     const resting = new Set(!rest ? [] : attend ? this.tracks.filter((t) => (t.far === this.coachFar) === (this.frame % 2 === 0)) : this.tracks.filter((t) => t.far !== this.coachFar));
     // Coach view: everyone counts the same, so they take turns, two readings a frame, to keep the phone quick.
+    // The turn goes by where people stand (left to right), since the list itself is reshuffled every frame.
     if (this.everyone && this.tracks.length > 2) {
-      const n = this.tracks.length, a = (this.frame * 2) % n, b = (this.frame * 2 + 1) % n;
-      this.tracks.forEach((t, i) => { if (i !== a && i !== b) resting.add(t); });
+      const order = [...this.tracks].sort((p, q) => p.centre.x - q.centre.x || p.centre.y - q.centre.y);
+      const n = order.length, a = order[(this.frame * 2) % n], b = order[(this.frame * 2 + 1) % n];
+      for (const t of this.tracks) if (t !== a && t !== b) resting.add(t);
     }
     const boxes = this.tracks.filter((t) => !resting.has(t)).map((t) => t.box);
     // In coach view one window is searched every frame: people come and go, and a short queue is normal.

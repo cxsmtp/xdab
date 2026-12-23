@@ -46,7 +46,8 @@ export function reactions(strokes: ReactionStroke[], moves: Record<string, numbe
         if (m[k] > s.t + MOVE_TO) break;
       }
       if (!at) continue;
-      if (!start || (reply && Math.hypot(at.x - reply.x, at.y - reply.y) > Math.hypot(start.x - reply.x, start.y - reply.y))) start = at;
+      // With two on that side, whoever was nearer the reply is the one who took it.
+      if (!start || (reply && Math.hypot(at.x - reply.x, at.y - reply.y) < Math.hypot(start.x - reply.x, start.y - reply.y))) start = at;
       for (let k = 0; k + 2 < m.length; k += 3) {
         const dt = m[k] - s.t;
         if (dt < MOVE_FROM) continue;
@@ -55,7 +56,8 @@ export function reactions(strokes: ReactionStroke[], moves: Record<string, numbe
         if (!best || moved > best.moved) best = { to: { x: m[k + 1], y: m[k + 2] }, moved, how: 'move' };
       }
     }
-    if (reply) return { to: { x: reply.x, y: reply.y }, moved: start ? Math.hypot(reply.x - start.x, reply.y - start.y) : 0, how: 'reply' };
+    // A feeder sending the next shuttle is no reply: someone who answers a shot has had to go to it, however little.
+    if (reply && (!start || Math.hypot(reply.x - start.x, reply.y - start.y) >= 0.5)) return { to: { x: reply.x, y: reply.y }, moved: start ? Math.hypot(reply.x - start.x, reply.y - start.y) : 0, how: 'reply' };
     return best;
   });
 }
