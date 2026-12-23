@@ -12,6 +12,8 @@ export interface HitListener {
   readonly stream?: MediaStream;
   /** Why the microphone is not in use, when it is not. */
   readonly error?: string;
+  /** What the microphone actually gave, for working out a silent phone afterwards. */
+  detail?(): Record<string, unknown>;
   stop(): void;
 }
 
@@ -24,12 +26,13 @@ const makeContext = (): Ctx | null => {
 };
 
 /** Wires a source through the detector. `clock()` gives the time of "now" for that source, in seconds. */
-function attach(ctx: Ctx, source: AudioNode, clock: () => number, onHit: (h: Hit) => void, audible: boolean): () => void {
+function attach(ctx: Ctx, source: AudioNode, clock: () => number, onHit: (h: Hit) => void, audible: boolean, heard?: { peak: number; blocks: number }): () => void {
   const detector = new HitDetector(ctx.sampleRate);
   // ScriptProcessor is old but works in every phone browser without a separate worklet file.
   const node = ctx.createScriptProcessor(2048, 1, 1);
   node.onaudioprocess = (e) => {
     const block = e.inputBuffer.getChannelData(0);
+    if (heard) { heard.blocks++; for (let i = 0; i < block.length; i += 8) { const v = Math.abs(block[i]); if (v > heard.peak) heard.peak = v; } }
     // The block just ended "now"; its first sample was one block length (plus input delay) ago.
     const start = clock() - block.length / ctx.sampleRate - (ctx.baseLatency || 0);
     for (const hit of detector.push(block, start)) onHit(hit);
@@ -56,7 +59,9 @@ export async function listenToMic(onHit: (h: Hit) => void): Promise<HitListener>
   ];
   let stream: MediaStream | null = null;
   let why = '';
+  let used = -1;
   for (const audio of tries) {
+    used++;
     const asked = navigator.mediaDevices.getUserMedia({ audio: Object.keys(audio).length ? audio : true });
     const got = await Promise.race([
       asked.then((s) => s, (e: Error) => { why = e.name || 'error'; return null; }),
@@ -71,12 +76,21 @@ export async function listenToMic(onHit: (h: Hit) => void): Promise<HitListener>
     void ctx.close();
     return { ...NONE, error: why === 'NotAllowedError' ? 'microphone permission is off for this site' : why || 'no microphone' };
   }
-  await ctx.resume().catch(() => {});
-  const detach = attach(ctx, ctx.createMediaStreamSource(stream), () => performance.now() / 1000, onHit, false);
+  await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  // Some phones keep the sound engine asleep until the screen is touched again.
+  const wake = () => { if (ctx.state !== 'running') void ctx.resume().catch(() => {}); };
+  document.addEventListener('pointerdown', wake);
+  const heard = { peak: 0, blocks: 0 };
+  const detach = attach(ctx, ctx.createMediaStreamSource(stream), () => performance.now() / 1000, onHit, false, heard);
   return {
     active: true,
     stream,
+    detail() {
+      const t = stream.getAudioTracks()[0];
+      return { tried: used + 1, label: t?.label ?? '', muted: t?.muted ?? null, engine: ctx.state, rate: ctx.sampleRate, blocks: heard.blocks, peak: +heard.peak.toFixed(4) };
+    },
     stop() {
+      document.removeEventListener('pointerdown', wake);
       detach();
       stream.getTracks().forEach((t) => t.stop());
       void ctx.close();

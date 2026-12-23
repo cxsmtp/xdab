@@ -470,7 +470,7 @@ export async function liveScreen(app: App) {
       log: session.strokeLog(),
       info: {
         version: VERSION,
-        ...(app.diag ? { diag: app.diag } : {}),
+        diag: { ...(app.diag ?? {}), corners: app.corners.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4)]), turn: app.turn, ...(ears?.detail ? { sound: ears.detail() } : {}) },
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
         mic: ears?.active ? 'on' : `off: ${ears?.error ?? 'not started'}`,
