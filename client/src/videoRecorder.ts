@@ -59,18 +59,25 @@ export interface Recording {
 export function startRecording(id: string, video: MediaStream | null, audio: MediaStream | null): Recording {
   const none: Recording = { active: false, stop: async () => {} };
   if (!video || typeof MediaRecorder === 'undefined') return none;
-  const tracks = [...video.getVideoTracks(), ...(audio?.getAudioTracks() ?? [])];
+  // The camera runs at up to 60 pictures a second for the shuttle search. Saving all of them would keep the
+  // phone's processor busy encoding, so the saved video gets its own copy of the feed at 24 a second, 720p at most.
+  const copy = video.getVideoTracks().map((t) => t.clone());
+  for (const t of copy) {
+    const st = t.getSettings(), tall = (st.height ?? 0) > (st.width ?? 0);
+    void t.applyConstraints({ frameRate: { max: 24 }, ...(tall ? { width: { max: 720 } } : { height: { max: 720 } }) }).catch(() => {});
+  }
+  const tracks = [...copy, ...(audio?.getAudioTracks() ?? [])];
   const type = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   let rec: MediaRecorder;
   try {
-    rec = new MediaRecorder(new MediaStream(tracks), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 6_000_000 });
-  } catch { return none; }
+    rec = new MediaRecorder(new MediaStream(tracks), { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 4_000_000 });
+  } catch { copy.forEach((t) => t.stop()); return none; }
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise<void>((resolve) => {
-    rec.onstop = () => { void store(id, new Blob(chunks, { type: rec.mimeType || 'video/webm' })).then(resolve, () => resolve()); };
+    rec.onstop = () => { copy.forEach((t) => t.stop()); void store(id, new Blob(chunks, { type: rec.mimeType || 'video/webm' })).then(resolve, () => resolve()); };
   });
-  try { rec.start(2000); } catch { return none; }
+  try { rec.start(2000); } catch { copy.forEach((t) => t.stop()); return none; }
   return {
     active: true,
     stop() { if (rec.state !== 'inactive') rec.stop(); return done; },
