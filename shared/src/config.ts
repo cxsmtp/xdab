@@ -89,8 +89,10 @@ export const CFG = {
     steady: 3,
     /** Share of the distance covered that must be straight-line travel. */
     straight: 0.6,
-    /** More candidates than this in one frame means the camera moved. */
+    /** More candidates than this in one frame: too busy to begin a new path from. */
     maxCandidates: 30,
+    /** More than this many means the camera itself moved: nothing in such a frame can be trusted. */
+    shakeCandidates: 120,
     /** A flight is taken to have been hit at most this long before it was first seen. */
     maxBackdate: 0.35,
     /** A stroke within this time of a flight's start is the same hit. */

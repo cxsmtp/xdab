@@ -92,8 +92,10 @@ export class ShuttleTracker {
     this.lastCandidates = cands.length;
     this.cool(cands, cur.t);
     // Dozens of candidates at once means the camera itself moved; nothing in such a frame can be trusted.
-    if (cands.length > CFG.shuttle.maxCandidates) cands.length = 0;
-    const out = this.link(cands, cur.t);
+    // A busy hall (other courts, players, a pile of shuttles) also gives many: then paths already being
+    // followed carry on, but no new path may begin from such a frame.
+    if (cands.length > CFG.shuttle.shakeCandidates) cands.length = 0;
+    const out = this.link(cands, cur.t, cands.length <= CFG.shuttle.maxCandidates);
     this.frames.splice(0, before);
     return out;
   }
@@ -263,7 +265,7 @@ export class ShuttleTracker {
     return false;
   }
 
-  private link(cands: ShuttlePoint[], t: number): Flight[] {
+  private link(cands: ShuttlePoint[], t: number, mayStart = true): Flight[] {
     const c = CFG.shuttle;
     const out: Flight[] = [];
     const used = new Set<number>();
@@ -298,7 +300,7 @@ export class ShuttleTracker {
       keep.push(tr);
     }
     // Any two leftover candidates a plausible step apart may be the start of a path.
-    cands.forEach((p, j) => {
+    if (mayStart) cands.forEach((p, j) => {
       if (used.has(j)) return;
       for (const q of this.prevCands) {
         const dt = p.t - q.t;
