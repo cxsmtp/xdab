@@ -15,7 +15,7 @@ export interface ShuttleWatcher {
 type OnFlight = (f: Flight, width: number, height: number) => void;
 /** The shuttle's place right now, as shares of the picture. */
 export type OnDots = (dots: { id: number; x: number; y: number }[]) => void;
-type Processor = new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> };
+type Processor = new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream<VideoFrame> };
 
 /**
  * Starts following the shuttle. With a live camera in a browser that allows it, the frames
@@ -28,7 +28,7 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
   if (P && track && typeof Worker !== 'undefined') {
     try {
       const clone = track.clone();
-      const readable = new P({ track: clone }).readable;
+      const readable = new P({ track: clone, maxBufferSize: 2 }).readable // never fall behind: old frames are dropped, not queued;
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       let stats: EyeStats = { frames: 0, fps: 0, cands: 0 };
       worker.onmessage = (e: MessageEvent<{ flights: Flight[]; width: number; height: number; stats?: EyeStats; dots?: { id: number; x: number; y: number }[] }>) => {
