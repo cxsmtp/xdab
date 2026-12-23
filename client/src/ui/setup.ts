@@ -1,12 +1,14 @@
 import { toListItem, type SessionListItem } from '@xdab/shared';
 import { cachedUser, getRemote, listPlayers, listRemote } from '../api';
 import { openCamera } from '../camera';
+import { loadNewerVersion } from '../version';
 import { loadSessions, saveSetup } from '../storage';
 import type { Handedness } from '@xdab/shared';
 import type { App } from './app';
 import { fmtTime, h, segmented } from './dom';
 
 export function setupScreen(app: App) {
+  void loadNewerVersion();
   const s = app.setup;
   const user = cachedUser();
   const error = h('p', { class: 'error', role: 'alert' });
