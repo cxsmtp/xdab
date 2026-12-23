@@ -1,6 +1,6 @@
 import { driveOn, driveSent, sendToDrive, sessionZip } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
-import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, reactionDepth, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
 import { cachedUser, syncAll, overlapping, getRemote, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession, saveSession } from '../storage';
 import type { App } from './app';
@@ -84,7 +84,9 @@ function strokeMaps(log: NonNullable<SavedSession['log']>, slot: string) {
     const far = s.y < NET_Y;
     const x = far ? COURT_W - s.x : s.x, depth = far ? NET_Y - s.y : s.y - NET_Y;
     got[third(depth, NET_Y) * 3 + third(x, COURT_W)]++;
-    if (s.tx !== undefined && DEPTH[s.type] !== undefined) sent[DEPTH[s.type] * 3 + third(far ? COURT_W - s.tx : s.tx, COURT_W)]++;
+    // Where it went: best from where the receiver took it, else across from the shuttle's flight and deep by the kind of stroke.
+    if (s.to) sent[reactionDepth(s.to[1]) * 3 + third(far ? COURT_W - s.to[0] : s.to[0], COURT_W)]++;
+    else if (s.tx !== undefined && DEPTH[s.type] !== undefined) sent[DEPTH[s.type] * 3 + third(far ? COURT_W - s.tx : s.tx, COURT_W)]++;
   }
   const top = (xs: number[]) => { const m = Math.max(...xs), i = xs.indexOf(m), n = xs.reduce((a, b) => a + b, 0); return m ? `${ROWS[Math.floor(i / 3)]} ${COLS[i % 3]} (${m} of ${n})` : null; };
   return { got, sent, gotTop: top(got), sentTop: top(sent), sentTotal: sent.reduce((a, b) => a + b, 0) };
@@ -405,7 +407,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
           h('p', {}, `The opponent sent the shuttle most to your ${m.gotTop}.`),
           h('p', {}, m.sentTop ? `You hit most to their ${m.sentTop}.` : 'Where your shots went is not known yet: the shuttle was not followed far enough after any stroke.'),
           m.sentTop && m.sentTotal < m.got.reduce((a, b) => a + b, 0)
-            ? h('p', { class: 'hint' }, `The second map covers ${m.sentTotal} of your ${m.got.reduce((a, b) => a + b, 0)} strokes: only those whose shuttle was followed. Depth is taken from the kind of stroke (a drop lands at the front, a toss at the back).`) : null,
+            ? h('p', { class: 'hint' }, `The second map covers ${m.sentTotal} of your ${m.got.reduce((a, b) => a + b, 0)} strokes: those whose shuttle was followed, or whose receiver clearly moved to take them. Where the shuttle was lost, the place is where the receiver went.`) : null,
         );
       }) : []),
       h('section', { class: 'card' },

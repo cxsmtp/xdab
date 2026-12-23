@@ -81,6 +81,10 @@ export interface StrokeEvent {
   dir?: 'straight' | 'cross';
   /** Roughly where across the court (m from the left line, as the camera sees it) the shot was heading. */
   toX?: number;
+  /** Where the receiver took or went for the shot (court metres), when their reaction showed it. */
+  to?: Pt;
+  /** What `dir` and the landing place rest on: the shuttle's flight, or the receiver's reaction. */
+  by?: 'flight' | 'reaction';
   /** Set when the stroke was triggered by a heard hit: its loudness in dB against that side's usual hit. */
   loud?: number;
   feedback: Feedback[];

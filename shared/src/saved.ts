@@ -58,6 +58,8 @@ export interface StrokeLogEntry {
   hand?: 'R' | 'L';
   /** h = the hit was heard, s = only the swing was seen, f = the shuttle's flight was seen. */
   src?: 'h' | 's' | 'f';
+  /** Where the receiver took or went for the shot, court metres [x, y], judged from their reaction. */
+  to?: [number, number];
   /** The shuttle's flight after the stroke: [speed, rise] in hitter torso heights (per second for speed), and seconds followed. */
   fl?: [number, number, number];
   /** s = straight, c = cross-court, when the shuttle was followed far enough to tell. */

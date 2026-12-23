@@ -61,7 +61,9 @@ export class PlayerFinder {
     const want = this.perSide * 2;
     // The near side is the one being coached: once everyone is found, it gets most of the readings.
     const rest = !this.everyone && this.tracks.length >= want && this.frame % FAR_EVERY !== 0;
-    const resting = new Set(rest ? this.tracks.filter((t) => t.far !== this.coachFar) : []);
+    // Right after the coached player hits, the other side is watched as closely: where the receiver goes shows where the shot went.
+    const attend = rest && performance.now() < this.attendUntil;
+    const resting = new Set(!rest ? [] : attend ? this.tracks.filter((t) => (t.far === this.coachFar) === (this.frame % 2 === 0)) : this.tracks.filter((t) => t.far !== this.coachFar));
     // Coach view: everyone counts the same, so they take turns, two readings a frame, to keep the phone quick.
     if (this.everyone && this.tracks.length > 2) {
       const n = this.tracks.length, a = (this.frame * 2) % n, b = (this.frame * 2 + 1) % n;
@@ -108,6 +110,8 @@ export class PlayerFinder {
 
   /** Which side is being coached; the other side is only glanced at. Usually the near one. */
   coachFar = false;
+  /** Until this moment (performance.now) the two sides take turns, frame by frame. */
+  attendUntil = 0;
   /** Coach view: nobody is rested, everyone on the court is read in turn. */
   everyone = false;
 

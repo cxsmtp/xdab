@@ -1,3 +1,4 @@
+import { reactionDepth, reactionDir, reactions } from './reaction';
 import { CFG } from '../config';
 import { applyH, COURT_L, COURT_W, dist, NET_Y, type Homography } from '../geometry';
 import type { StrokeLogEntry } from '../saved';
@@ -591,6 +592,7 @@ export class Session {
 
   /** Every stroke as one compact row: what is stored instead of video. */
   strokeLog(): StrokeLogEntry[] {
+    this.judgeByReaction();
     const r1 = (n: number) => Math.round(n * 10) / 10;
     const t0 = this.startT ?? 0;
     return this.strokes.map((s) => {
@@ -605,6 +607,7 @@ export class Session {
         ...(s.shuttle ? { sh: 1 as const } : {}),
         ...(s.dir ? { dir: s.dir === 'cross' ? 'c' as const : 's' as const } : {}),
         ...(s.toX !== undefined ? { tx: s.toX } : {}),
+        ...(s.to ? { to: [r1(s.to.x), r1(s.to.y)] as [number, number] } : {}),
         ...(s.flight ? { fl: [s.flight.speed, s.flight.rise, s.flight.dur] as [number, number, number] } : {}),
         ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),
@@ -612,7 +615,32 @@ export class Session {
     });
   }
 
+  /**
+   * Fills in where shots went from the receiver's reaction, for strokes whose shuttle was not followed.
+   * Only a clear reaction counts: a reply seen from the other side, or the receiver moving a metre or more.
+   */
+  private judgeByReaction() {
+    const t0 = this.startT ?? 0;
+    const found = reactions(this.strokes.map((s) => ({ t: s.t - t0, x: s.court.x, y: s.court.y })), this.moveLog);
+    this.strokes.forEach((s, i) => {
+      const r = found[i];
+      if (!r || s.to || (r.how === 'move' && r.moved < 1)) return;
+      s.to = r.to;
+      if (s.dir) return; // the shuttle's own flight is the better witness
+      const dir = reactionDir(s.court.x, r.to.x);
+      if (dir) { s.dir = dir; s.by = 'reaction'; }
+      if (s.toX === undefined) s.toX = Math.round(r.to.x * 10) / 10;
+      // An overhead read from the body alone: a receiver drawn to the net was dropped, one pushed to the back was cleared.
+      if (s.category === 'overhead' && !s.flight && r.moved >= 1) {
+        const depth = reactionDepth(r.to.y);
+        if (s.type === 'clear' && depth === 0) s.type = 'drop';
+        else if (s.type === 'drop' && depth === 2) s.type = 'clear';
+      }
+    });
+  }
+
   summary(): SessionSummary {
+    this.judgeByReaction();
     const strokes: SessionSummary['strokes'] = { us: {}, them: {} };
     const strokeTotal = { us: 0, them: 0 };
     const directions: NonNullable<SessionSummary['directions']> = {};

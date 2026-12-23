@@ -145,6 +145,7 @@ export async function liveScreen(app: App) {
   const chip = (f: Feedback) => h('span', { class: `chip ${f.ok ? 'ok' : 'bad'}` }, f.ok ? '✓ ' : '✗ ', f.msg);
 
   session.onStroke = (s: StrokeEvent) => {
+    if (finder && s.team === 'us') finder.attendUntil = performance.now() + 1800;
     const label = describeStroke(s);
     flashes.set(s.slot, { text: label, until: performance.now() + 1400 });
     if (s.team === 'us') {

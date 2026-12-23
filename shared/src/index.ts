@@ -13,3 +13,4 @@ export * from './vision/courtDetect';
 export * from './audio/hits';
 export * from './vision/shuttle';
 export * from './analysis/pair';
+export * from './analysis/reaction';

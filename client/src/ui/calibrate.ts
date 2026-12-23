@@ -156,6 +156,22 @@ export function calibrateScreen(app: App) {
   let courtMs: number | null = null;
   /** The user picked a camera or zoom by hand: no more automatic lens changes. */
   let chosen = false;
+  /** Zooming in by itself so the court fills the picture: tried once; undone if the court is then lost. */
+  let autoZoom: { from: number; to: number; until: number; kept: boolean } | null = null;
+  const fitZoom = (corners: { x: number; y: number }[]) => {
+    const z = zoomRange(app.stream);
+    if (autoZoom || chosen || !z || app.source !== 'camera') return;
+    // Zoom is about the middle of the picture: every corner must stay inside, with a quarter of the
+    // picture's height left above the far line for the shuttle in the air.
+    const top = Math.min(...corners.map((c) => c.y)) - 0.25;
+    let k = Infinity;
+    for (const c of corners) k = Math.min(k, 0.46 / Math.max(0.01, Math.abs(c.x - 0.5)), c.y > 0.5 ? 0.47 / (c.y - 0.5) : Infinity);
+    k = Math.min(k, top < 0.5 ? 0.5 / (0.5 - top) : Infinity, z.max / z.now);
+    if (!(k >= 1.2)) return;
+    autoZoom = { from: z.now, to: Math.round(z.now * k * 10) / 10, until: performance.now() + 3500, kept: false };
+    found = null; last = null; misses = 0;
+    void setZoom(app.stream, autoZoom.to, false);
+  };
 
   const switchTo = async (deviceId: string) => {
     app.stream?.getTracks().forEach((t) => t.stop());
@@ -215,9 +231,15 @@ export function calibrateScreen(app: App) {
         if (d.visible < 0.9 && app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
         title.textContent = 'Court found';
         courtMs ??= Math.round(performance.now() - opened);
+        if (autoZoom) autoZoom.kept = true;
+        else if (d.visible >= 0.9) fitZoom(d.corners);
         hint.textContent = d.visible < 0.6
           ? 'Only part of the court is in view. That works, but stepping back or using a wider lens will track more.'
+          : autoZoom && autoZoom.to > autoZoom.from ? 'Zoomed in so your court fills the picture. Check the outline sits on your court, then start.'
           : 'Check the outline sits on your court, then start. Drag a dot if it needs adjusting.';
+      } else if (autoZoom && !autoZoom.kept) {
+        // Just zoomed in: give the court a moment to be found again; if it is not, go back to the picture that worked.
+        if (performance.now() > autoZoom.until) { void setZoom(app.stream, autoZoom.from, false); autoZoom.to = autoZoom.from; autoZoom.kept = true; misses = 0; }
       } else if (++misses >= 6) {
         if (!scores.has(id)) scores.set(id, 0);
         if (app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
@@ -290,7 +312,7 @@ export function calibrateScreen(app: App) {
     // For working out problems on a particular phone afterwards.
     const z = zoomRange(app.stream), st = app.stream?.getVideoTracks()[0]?.getSettings();
     app.diag = {
-      courtMs, byHand: manual, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
+      courtMs, byHand: manual, autoZoom: autoZoom ? [autoZoom.from, autoZoom.to] : null, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
       zoom: z ? [z.min, z.max, z.now] : null, quality: quality(), frameRate: st?.frameRate ?? null,
       fullscreen: !!document.fullscreenElement, screen: `${screen.width}x${screen.height}`, agent: navigator.userAgent.slice(0, 160),
     };
