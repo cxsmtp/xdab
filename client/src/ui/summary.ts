@@ -1,9 +1,9 @@
 import { driveOn, driveSent, sendToDrive } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
-import { ALL_RULE_LABELS, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
-import { loadSessions, removeSession } from '../storage';
+import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { cachedUser, syncAll, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
+import { loadSessions, removeSession, saveSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
 import { notesPanel } from './notes';
@@ -34,31 +34,44 @@ const COLS = ['left', 'centre', 'right'], ROWS = ['front', 'mid', 'rear'];
 const DEPTH: Record<string, number> = { 'net-shot': 0, drop: 0, 'serve-low': 0, smash: 1, drive: 1, block: 1, clear: 2, lift: 2, 'serve-high': 2 };
 
 /**
- * Half a court in nine zones, shaded by how many strokes fell in each. `netAtTop` is the player's own half
- * seen from behind them; otherwise it is the opponent's half, with the net at the bottom.
+ * The whole court drawn to scale with its lines, seen from behind the player: their half at the bottom
+ * (where the shuttle came to them) and the opponent's half at the top (where their shots went). Each half
+ * is shaded in nine zones with the count in each.
  */
-function zoneMap(counts: number[], netAtTop: boolean, label: string): HTMLCanvasElement {
-  const W = 183, H = 201, cw = W / 3, ch = H / 3;
-  const c = h('canvas', { class: 'heat', width: W, height: H, role: 'img', 'aria-label': label });
+function courtMap(got: number[], sent: number[]): HTMLCanvasElement {
+  const K = 34, M = 14; // pixels per metre, margin
+  const W = Math.round(COURT_W * K), HALF = Math.round(NET_Y * K), H = HALF * 2;
+  const c = h('canvas', { class: 'court', width: W + 2 * M, height: H + 2 * M, role: 'img',
+    'aria-label': 'The court from behind the player: the lower half shows where the shuttle came to them, the upper half where their shots went' });
   const ctx = c.getContext('2d')!;
-  const max = Math.max(1, ...counts), total = counts.reduce((a, b) => a + b, 0);
-  ctx.fillStyle = '#12201b';
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#0f5a43';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.translate(M, M);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (let r = 0; r < 3; r++) for (let col = 0; col < 3; col++) {
-    const v = counts[r * 3 + col];
-    // row 0 is nearest the net
-    const y = (netAtTop ? r : 2 - r) * ch, x = col * cw;
-    if (v) { ctx.fillStyle = `rgba(255, 96, 64, ${0.15 + 0.75 * (v / max)})`; ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2); }
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
-    ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui, sans-serif';
-    ctx.fillText(String(v), x + cw / 2, y + ch / 2 - 7);
-    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText(total ? `${Math.round((100 * v) / total)}%` : '', x + cw / 2, y + ch / 2 + 12);
-  }
-  ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 4;
-  const ny = netAtTop ? 2 : H - 2;
-  ctx.beginPath(); ctx.moveTo(0, ny); ctx.lineTo(W, ny); ctx.stroke();
+  const half = (counts: number[], top: boolean, rgb: string) => {
+    const max = Math.max(1, ...counts), total = counts.reduce((a, b) => a + b, 0);
+    const cw = W / 3, ch = HALF / 3;
+    for (let r = 0; r < 3; r++) for (let col = 0; col < 3; col++) {
+      const v = counts[r * 3 + col];
+      // row 0 is the row nearest the net on either half
+      const y = top ? HALF - (r + 1) * ch : HALF + r * ch, x = col * cw;
+      if (v) { ctx.fillStyle = `rgba(${rgb}, ${0.2 + 0.7 * (v / max)})`; ctx.fillRect(x, y, cw, ch); }
+      ctx.fillStyle = v ? '#fff' : 'rgba(255,255,255,0.45)'; ctx.font = '700 18px system-ui, sans-serif';
+      ctx.fillText(String(v), x + cw / 2, y + ch / 2 - 7);
+      if (total && v) { ctx.font = '11px system-ui, sans-serif'; ctx.fillText(`${Math.round((100 * v) / total)}%`, x + cw / 2, y + ch / 2 + 12); }
+    }
+  };
+  half(sent, true, '255, 196, 0');
+  half(got, false, '255, 80, 60');
+  // Court lines: outer lines, singles side lines, short service lines, centre lines, doubles long service lines.
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2;
+  const line = (x0: number, y0: number, x1: number, y1: number) => { ctx.beginPath(); ctx.moveTo(x0 * K, y0 * K); ctx.lineTo(x1 * K, y1 * K); ctx.stroke(); };
+  ctx.strokeRect(0, 0, W, H);
+  line(0.46, 0, 0.46, COURT_L); line(COURT_W - 0.46, 0, COURT_W - 0.46, COURT_L);
+  for (const y of [NET_Y - 1.98, NET_Y + 1.98, 0.76, COURT_L - 0.76]) line(0, y, COURT_W, y);
+  line(COURT_W / 2, 0, COURT_W / 2, NET_Y - 1.98); line(COURT_W / 2, NET_Y + 1.98, COURT_W / 2, COURT_L);
+  ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 4; ctx.setLineDash([6, 4]);
+  line(-0.2, NET_Y, COURT_W + 0.2, NET_Y);
   return c;
 }
 
@@ -134,7 +147,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
   };
 
   // The video stays on the phone that recorded it; here it is bundled with the data into one file.
-  const zipName = `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}.zip`;
+  const zipName = `xdab-${saved.date.slice(0, 16).replace(/[:T]/g, '-')}${saved.info?.version ? `-${saved.info.version.replace(/:/g, '')}` : ''}.zip`;
   const zipBtn = h('button', { type: 'button', hidden: true }, 'Save video + data (zip) to phone');
   const driveBtn = h('button', { type: 'button', hidden: true }, 'Send to Google Drive');
   const driveNote = h('p', { class: 'hint', role: 'status' });
@@ -150,6 +163,26 @@ export function summaryScreen(app: App, input: SummaryInput) {
     mapCard.hidden = false;
   });
   lookForMap(5);
+
+  // A picture of each coached player taken during the session, with a name that can be filled in afterwards.
+  const whoCard = h('section', { class: 'card', hidden: !saved.photos || !Object.keys(saved.photos).length });
+  if (saved.photos) {
+    whoCard.append(h('h2', {}, 'Who played'));
+    usKeys.forEach((k, i) => {
+      const src = saved.photos![k];
+      if (!src || !/^data:image\/jpeg;base64,/.test(src)) return;
+      const input = h('input', { type: 'text', value: setup.usNames[i] ?? '', placeholder: `Name of player ${i + 1}`, 'aria-label': `Name of player ${i + 1}` });
+      const said = h('span', { class: 'hint' });
+      const row = h('div', { class: 'who' }, h('img', { src, alt: `Player ${i + 1} as seen in this session` }), input);
+      if (isLocal) row.append(h('button', { type: 'button', onclick: () => {
+        saved.setup.usNames[i] = input.value.trim().slice(0, 40);
+        saveSession(saved as Parameters<typeof saveSession>[0]);
+        void syncAll();
+        said.textContent = 'Saved with this session.';
+      } }, 'Save name'), said);
+      whoCard.append(row);
+    });
+  }
 
   // The racket hand the swings showed, to confirm once and keep on the profile.
   const handSeen = sm.players.us1?.handSeen;
@@ -280,7 +313,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.format} · ${fmtTime(sm.duration)}`),
         sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
         saved.marks?.length ? h('p', { class: 'hint' }, `Tagged: ${saved.marks.map((m) => `${fmtTime(m.t)} ${m.value}${m.kind === 'people' ? ' on court' : ''}`).join(' · ')}`) : null,
-        saved.info && h('p', { class: 'hint' }, `${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.mic?.startsWith('off') ? `microphone ${saved.info.mic}` : `${saved.info.hits} hits heard`}`),
+        saved.info && h('p', { class: 'hint' }, `${saved.info.version ? `${saved.info.version} · ` : ''}${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.mic?.startsWith('off') ? `microphone ${saved.info.mic}` : `${saved.info.hits} hits heard`}`),
         scoreLine && h('p', { class: 'final-score' }, `Score: ${scoreLine}`),
       ),
       h('section', { class: 'card' },
@@ -291,7 +324,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
-      handCard, mapCard,
+      whoCard, handCard, mapCard,
       notesPanel({ sessionId: saved.id, own: isLocal }, asCoach),
       ...usKeys.map((k) => {
         const st = sm.players[k];
@@ -315,10 +348,11 @@ export function summaryScreen(app: App, input: SummaryInput) {
         return h('section', { class: 'card' },
           h('h2', {}, n > 1 ? `${name(k)}: court maps` : 'Court maps'),
           h('div', { class: 'maps' },
-            h('figure', {}, zoneMap(m.got, true, 'Your half of the court in nine zones: how many strokes you played from each; the net is at the top'),
-              h('figcaption', {}, 'Where the shuttle came to you', h('br', {}), h('span', { class: 'hint' }, 'your half, net at the top'))),
-            h('figure', {}, zoneMap(m.sent, false, 'The opponent half in nine zones: how many of your shots went to each; the net is at the bottom'),
-              h('figcaption', {}, 'Where you hit it', h('br', {}), h('span', { class: 'hint' }, 'their half, net at the bottom'))),
+            h('figure', {}, courtMap(m.got, m.sent),
+              h('figcaption', {},
+                h('span', { class: 'key sent' }), 'Top half: where you hit it (their side)', h('br', {}),
+                h('span', { class: 'key got' }), 'Bottom half: where the shuttle came to you (your side)', h('br', {}),
+                h('span', { class: 'hint' }, 'Seen from behind you; the dashed red line is the net'))),
           ),
           h('p', {}, `The opponent sent the shuttle most to your ${m.gotTop}.`),
           h('p', {}, m.sentTop ? `You hit most to their ${m.sentTop}.` : 'Where your shots went is not known yet: the shuttle was not followed far enough after any stroke.'),

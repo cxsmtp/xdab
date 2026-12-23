@@ -9,6 +9,8 @@ export interface App {
   setup: SessionSetup;
   source: 'camera' | 'file';
   stream: MediaStream | null;
+  /** What the court-check screen learned about this phone (cameras, how long the court took), saved with the session. */
+  diag?: Record<string, unknown>;
   corners: Pt[];
   /** How far the picture is turned so that players stand upright (see frame.ts). */
   turn: Turn;

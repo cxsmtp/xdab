@@ -173,3 +173,13 @@ a.button { display: inline-block; padding: 0.7rem 1rem; border-radius: 0.6rem; t
 .maps figcaption { margin-top: 6px; font-weight: 600; }
 
 [hidden] { display: none !important; }
+
+.version { position: fixed; z-index: 50; top: max(2px, env(safe-area-inset-top)); left: 3px; font-size: 10px; line-height: 1; padding: 2px 5px; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: rgba(255, 255, 255, 0.85); pointer-events: none; }
+
+canvas.court { max-width: 100%; height: auto; border-radius: 8px; }
+.maps figcaption { text-align: left; font-weight: 400; }
+.key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.key.sent { background: rgb(255, 196, 0); }
+.key.got { background: rgb(255, 80, 60); }
+.who { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.who img { height: 120px; border-radius: 8px; }

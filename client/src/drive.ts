@@ -1,3 +1,4 @@
+import { VERSION } from './version';
 /**
  * Sends each session's zip (video + data) to the admin's Google Drive, folder "XDab".
  * The admin connects the Drive once; after that every signed-in phone asks the server
@@ -14,7 +15,7 @@ export const driveOn = () => localStorage.getItem(K.on) === '1';
 export const driveSent = (id: string) => (localStorage.getItem(K.done) ?? '').split(',').includes(id);
 
 export async function sendToDrive(sessionId: string, file: Blob): Promise<void> {
-  const r = await api<{ url: string }>('POST', `sessions/${sessionId}/drive-upload`, { size: file.size });
+  const r = await api<{ url: string }>('POST', `sessions/${sessionId}/drive-upload`, { size: file.size, version: VERSION });
   if (!r.ok) throw new Error(r.error);
   const put = await fetch(r.data.url, { method: 'PUT', headers: { 'content-type': 'application/zip' }, body: file }).catch(() => null);
   if (!put) throw new Error('The upload to Google Drive was interrupted');

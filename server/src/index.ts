@@ -441,7 +441,8 @@ route('POST', 'sessions/:id/drive-upload', async (req, _res, [id]) => {
   const size = Number(body.size);
   if (!Number.isInteger(size) || size <= 0 || size > MAX_VIDEO) fail(400, 'bad size');
   const who = String(s.owner_name ?? '').replace(/[^\p{L}\p{N} ]/gu, '').trim().slice(0, 40) || 'player';
-  const name = `${String(s.date).slice(0, 16).replace(/[:T]/g, '-')} ${who} ${id.slice(0, 8)}.zip`;
+  const ver = String(body.version ?? '').replace(/[^\w.:-]/g, '').slice(0, 24);
+  const name = `${String(s.date).slice(0, 16).replace(/[:T]/g, '-')} ${who} ${id.slice(0, 8)}${ver ? ` ${ver.replace(/:/g, '')}` : ''}.zip`;
   const origin = String(req.headers.origin ?? `https://${req.headers.host ?? ''}`);
   return { url: await drive(() => openUpload(name, size, 'application/zip', origin)), name };
 });

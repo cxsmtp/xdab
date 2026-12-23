@@ -10,7 +10,7 @@ export interface SavedSession {
   summary: SessionSummary;
   score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
   /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
-  info?: { fps: number; video: string; mic?: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
+  info?: { version?: string; diag?: Record<string, unknown>; fps: number; video: string; mic?: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
   /**
    * Real clock times, so that sessions recorded on different phones (one behind each player) can be lined up.
    * `start` is the moment every `t` in this file counts from; `video` is when the video recording began.
@@ -27,6 +27,8 @@ export interface SavedSession {
   flightPaths?: number[][];
   /** Every stroke of the session, one compact row each. */
   log?: StrokeLogEntry[];
+  /** A small picture of each player on the coached side, by slot, so they can be named afterwards. */
+  photos?: Record<string, string>;
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */
   owner?: { id: string; name: string };
   /** Set when a coach or admin recorded this session for one of their players. */

@@ -2,6 +2,7 @@ import './style.css';
 import type { PlayerListItem, SessionSetup } from '@xdab/shared';
 import { checkSignIn, needsAccount, refreshUser, syncAll } from './api';
 import { loadTurn } from './frame';
+import { showVersion } from './version';
 import { loadCorners, loadSetup } from './storage';
 import { DEFAULT_CORNERS, type App, type Screen } from './ui/app';
 import { calibrateScreen } from './ui/calibrate';
@@ -14,6 +15,8 @@ import { summaryScreen, type SummaryInput } from './ui/summary';
 const defaults: SessionSetup = {
   mode: 'practice', format: 'singles', usNames: [], themNames: [], usHands: ['auto', 'auto'], voice: true, model: 'lite',
 };
+
+showVersion();
 
 const video = document.createElement('video');
 video.playsInline = true;

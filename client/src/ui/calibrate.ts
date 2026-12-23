@@ -1,5 +1,5 @@
 import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
-import { currentCameraId, hasRememberedCamera, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
+import { currentCameraId, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { nextTurn, saveTurn } from '../frame';
 import { saveCorners } from '../storage';
@@ -150,7 +150,10 @@ export function calibrateScreen(app: App) {
   let cameras: CameraInfo[] = [];
   /** Best view seen on each camera while scanning lenses. */
   const scores = new Map<string, number>();
+  let rawLabels: string[] = [];
   let scanning = false;
+  const opened = performance.now();
+  let courtMs: number | null = null;
   /** The user picked a camera or zoom by hand: no more automatic lens changes. */
   let chosen = false;
 
@@ -211,20 +214,21 @@ export function calibrateScreen(app: App) {
         // Part of the court is cut off: see whether another lens (the wide one) shows more of it.
         if (d.visible < 0.9 && app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
         title.textContent = 'Court found';
+        courtMs ??= Math.round(performance.now() - opened);
         hint.textContent = d.visible < 0.6
           ? 'Only part of the court is in view. That works, but stepping back or using a wider lens will track more.'
           : 'Check the outline sits on your court, then start. Drag a dot if it needs adjusting.';
-      } else if (++misses >= 4) {
+      } else if (++misses >= 6) {
         if (!scores.has(id)) scores.set(id, 0);
         if (app.source === 'camera' && cameras.some((c) => !scores.has(c.deviceId))) void scanCameras();
-        else if (misses >= 8 && !found) {
+        else if (misses >= 12 && !found) {
           title.textContent = "Can't see court lines yet";
           hint.textContent = 'Move the camera so the nearest court lines are clearly visible, or place the court by hand.';
         }
       }
       refreshStart();
     }
-    setTimeout(tick, 600);
+    setTimeout(tick, 280);
   };
 
   autoBtn.addEventListener('click', () => {
@@ -239,9 +243,8 @@ export function calibrateScreen(app: App) {
   if (app.source === 'camera') {
     void listCameras().then((list) => {
       cameras = list;
+      void navigator.mediaDevices.enumerateDevices().then((all) => { rawLabels = all.filter((d) => d.kind === 'videoinput').map((d) => d.label); });
       camBtn.hidden = false;
-      // First time on this phone: try every rear lens and keep the one that shows most of the court.
-      if (!hasRememberedCamera()) setTimeout(() => void scanCameras(), 1500);
     });
     camBtn.addEventListener('click', () => { if (!scanning) { fillPicker(); picker.hidden = !picker.hidden; } });
   } else {
@@ -284,6 +287,13 @@ export function calibrateScreen(app: App) {
     // Fill the whole screen while playing (the tap on Start is what lets the browser allow it).
     if (app.source === 'camera' && !document.fullscreenElement) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     rememberCamera(currentCameraId(app.stream));
+    // For working out problems on a particular phone afterwards.
+    const z = zoomRange(app.stream), st = app.stream?.getVideoTracks()[0]?.getSettings();
+    app.diag = {
+      courtMs, byHand: manual, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
+      zoom: z ? [z.min, z.max, z.now] : null, quality: quality(), frameRate: st?.frameRate ?? null,
+      fullscreen: !!document.fullscreenElement, screen: `${screen.width}x${screen.height}`, agent: navigator.userAgent.slice(0, 160),
+    };
     leave();
     app.go('live');
   });
@@ -305,5 +315,5 @@ export function calibrateScreen(app: App) {
   stage.fit();
   setCorners(app.corners);
   showOverlay(false);
-  setTimeout(tick, 400);
+  setTimeout(tick, 120);
 }

@@ -12,6 +12,7 @@ import { SKELETON } from '@xdab/shared';
 import { Tracker } from '@xdab/shared';
 import { Scoreboard } from '@xdab/shared';
 import { cachedUser, syncAll } from '../api';
+import { VERSION } from '../version';
 import { saveSession } from '../storage';
 import type { Feedback, SavedSession, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '@xdab/shared';
 import { createStage, type App } from './app';
@@ -299,6 +300,8 @@ export async function liveScreen(app: App) {
       return;
     }
     session.onFrame(t, tracked);
+    // Once the session has settled, keep a small picture of each coached player so they can be named later.
+    if (allFrames % 20 === 10) for (const p of tracked) if (session.teamOf(p.slot) === 'us') snap(p);
     allFrames++;
     draw(tracked);
 
@@ -416,8 +419,30 @@ export async function liveScreen(app: App) {
       c.beginPath(); c.arc(path[path.length - 2] * pic.width, path[path.length - 1] * pic.height, 4, 0, Math.PI * 2); c.fillStyle = '#ffd400'; c.fill();
     }
     c.fillStyle = '#fff'; c.font = '600 18px system-ui, sans-serif';
+    c.fillText(`${VERSION}  ·  ${new Date().toLocaleString()}`, 14, pic.height - 12);
     c.fillText(`Shuttle flights followed: ${session.flightPaths.length}  ·  ignored: ${session.flightsElsewhere} not from a player, ${session.flightsWithin} arm or racket`, 14, 26);
     return new Promise((resolve) => pic.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', 0.85));
+  }
+
+  const photos: Record<string, string> = {};
+  const photoSize: Record<string, number> = {};
+  function snap(p: TrackedPose) {
+    const xs = p.image.map((q) => q.x), ys = p.image.map((q) => q.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const key = session.keyOf(p.slot);
+    // Keep the largest (closest, clearest) view seen so far.
+    if (!(y1 - y0 > (photoSize[key] ?? 0) * 1.15) || y1 - y0 < 0.08) return;
+    const f = currentFrame(video, app.turn);
+    const pad = 0.15 * (y1 - y0);
+    const sx = Math.max(0, (x0 - pad)) * f.width, sy = Math.max(0, (y0 - pad)) * f.height;
+    const sw = Math.min(f.width - sx, (x1 - x0 + 2 * pad) * f.width), sh = Math.min(f.height - sy, (y1 - y0 + 2 * pad) * f.height);
+    if (sw < 8 || sh < 8) return;
+    const k = Math.min(1, 200 / sh);
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+    cv.getContext('2d')!.drawImage(f.src, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    photos[key] = cv.toDataURL('image/jpeg', 0.7);
+    photoSize[key] = y1 - y0;
   }
 
   function finish() {
@@ -444,6 +469,8 @@ export async function liveScreen(app: App) {
       summary: session.summary(),
       log: session.strokeLog(),
       info: {
+        version: VERSION,
+        ...(app.diag ? { diag: app.diag } : {}),
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
         mic: ears?.active ? 'on' : `off: ${ears?.error ?? 'not started'}`,
@@ -452,6 +479,7 @@ export async function liveScreen(app: App) {
       flightLog: session.flightLog,
       flightPaths: session.flightPaths,
       moves: session.moveLog,
+      ...(Object.keys(photos).length ? { photos } : {}),
       ...(marks.length ? { marks } : {}),
       // Frame times run on the page's own clock; this turns the first one into real time.
       ...(app.source === 'camera' && session.firstT !== null
