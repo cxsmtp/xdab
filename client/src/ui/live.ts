@@ -335,6 +335,15 @@ export async function liveScreen(app: App) {
     session.onFrame(t, tracked);
     // Once the session has settled, keep a small picture of each coached player so they can be named later.
     if (allFrames % 20 === 10) for (const p of tracked) if (session.teamOf(p.slot) === 'us') snap(p);
+    // How big the coached player is in the picture: too small and neither the body nor the shuttle can be read well.
+    for (const p of tracked) if (session.teamOf(p.slot) === 'us') {
+      const ys = p.image.map((q) => q.y), tall = Math.max(...ys) - Math.min(...ys);
+      sizeSum += tall; sizeN++;
+      if (sizeN % 150 === 0 && sizeSum / sizeN < 0.15 && !notice.textContent) {
+        notice.textContent = 'Your player is small in the picture. Move the phone closer or tap Zoom.';
+        setTimeout(() => { if (notice.textContent?.startsWith('Your player is small')) notice.textContent = ''; }, 6000);
+      }
+    }
     allFrames++;
     draw(tracked);
 
@@ -425,6 +434,17 @@ export async function liveScreen(app: App) {
     const sure = !!d && d.confidence > AUTO_ACCEPT;
     const far = (a: { x: number; y: number }[], b: { x: number; y: number }[]) => Math.max(...a.map((c, i) => Math.hypot(c.x - b[i].x, c.y - b[i].y)));
     if (sure && lastLook && far(d!.corners, lastLook.corners) < 0.03 && far(d!.corners, app.corners) > 0.012) {
+      // A real shift of the camera (not a tremble): the shuttle search compares pictures, so it is blind while the phone moves.
+      if (far(d!.corners, app.corners) > 0.05) {
+        courtMoves++;
+        const nowT = performance.now();
+        moveTimes.push(nowT);
+        while (moveTimes.length && nowT - moveTimes[0] > 20000) moveTimes.shift();
+        if (moveTimes.length >= 3) {
+          notice.textContent = 'The phone keeps moving, so the shuttle cannot be followed. Put it on a stand.';
+          setTimeout(() => { if (notice.textContent?.startsWith('The phone keeps moving')) notice.textContent = ''; }, 6000);
+        }
+      }
       app.corners = d!.corners;
       useCourt();
     }
@@ -457,6 +477,8 @@ export async function liveScreen(app: App) {
     return new Promise((resolve) => pic.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', 0.85));
   }
 
+  let sizeSum = 0, sizeN = 0, courtMoves = 0;
+  const moveTimes: number[] = [];
   const photos: Record<string, string> = {};
   const photoSize: Record<string, number> = {};
   function snap(p: TrackedPose) {
@@ -503,7 +525,7 @@ export async function liveScreen(app: App) {
       log: session.strokeLog(),
       info: {
         version: VERSION,
-        diag: { ...(app.diag ?? {}), corners: app.corners.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4)]), turn: app.turn, ...(ears?.detail ? { sound: ears.detail() } : {}) },
+        diag: { ...(app.diag ?? {}), corners: app.corners.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4)]), turn: app.turn, playerSize: sizeN ? +(sizeSum / sizeN).toFixed(3) : null, courtMoves, ...(ears?.detail ? { sound: ears.detail() } : {}) },
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
         mic: ears?.active ? 'on' : `off: ${ears?.error ?? 'not started'}`,
