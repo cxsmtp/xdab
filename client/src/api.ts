@@ -1,5 +1,5 @@
 import { setDriveOn } from './drive';
-import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
+import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User, AcademyMember } from '@xdab/shared';
 import { allPendingNotes, removePendingNote, savePendingNote } from './notesStore';
 import { loadSessions, markSynced } from './storage';
 
@@ -69,7 +69,7 @@ export async function refreshUser(): Promise<User | null> {
   if (r.ok) remember(getToken(), r.data);
   return r.ok ? r.data : cachedUser();
 }
-export async function updateProfile(patch: { name?: string; isCoach?: boolean; coachId?: string | null; hand?: 'R' | 'L' | 'auto' }) {
+export async function updateProfile(patch: { name?: string; isCoach?: boolean; coachId?: string | null; headId?: string | null; hand?: 'R' | 'L' | 'auto' }) {
   const r = await request<User>('PATCH', 'me', patch);
   if (r.ok) remember(getToken(), r.data);
   return r;
@@ -78,6 +78,11 @@ export async function signOut() {
   await request('POST', 'auth/logout');
   remember(null, null);
 }
+export interface Academy { head: { id: string; name: string } | null; canEdit: boolean; members: AcademyMember[] }
+export const getAcademy = () => request<Academy>('GET', 'academy');
+export const addMember = (email: string, name: string, role: 'coach' | 'manager') => request<{ id: string; name: string }>('POST', 'academy/members', { email, name, role });
+export const removeMember = (id: string) => request<{ ok: true }>('DELETE', `academy/members/${id}`);
+export const movePlayer = (id: string, coachId: string) => request<{ ok: true }>('PATCH', `academy/players/${id}`, { coachId });
 export const searchCoaches = (q: string) => request<CoachListItem[]>('GET', `coaches?q=${encodeURIComponent(q)}`);
 export const createProfile = (email: string, name: string, isCoach: boolean, hand: 'R' | 'L' | 'auto' = 'auto') =>
   request<{ id: string; name: string }>('POST', 'admin/users', { email, name, isCoach, hand });

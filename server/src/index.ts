@@ -5,7 +5,7 @@ import { appendFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
+import type { AcademyMember, CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { openDb } from './db.js';
 import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openStored, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
 import { mailConfigured, sendCode } from './mail.js';
@@ -113,8 +113,27 @@ const cleanName = (v: unknown) => {
   return name;
 };
 /** Whether `user` may record sessions for, and read the sessions of, `playerId`. */
-const looksAfter = (user: Row, playerId: string) =>
-  isAdmin(user) || (user.is_coach === 1 && !!get('SELECT id FROM users WHERE id = ? AND coach_id = ?', playerId, user.id as string));
+const looksAfter = (user: Row, playerId: string) => {
+  if (isAdmin(user)) return true;
+  const p = get('SELECT id, coach_id, head_id FROM users WHERE id = ?', playerId);
+  return !!p && oversees(user, p);
+};
+/**
+ * The head coach whose whole academy `user` sees: themselves for a coach (a coach on their own is the
+ * head of an academy of one), their head coach for a manager, nobody for a player.
+ */
+const academyOf = (user: Row): string | null =>
+  user.is_manager === 1 && user.head_id ? (user.head_id as string) : user.is_coach === 1 ? (user.id as string) : null;
+/** Whether `user` sees `person` (a row with id, coach_id, head_id) through coaching: their own player, or anyone in the academy they head or manage. */
+function oversees(user: Row, person: Row): boolean {
+  if (person.id === user.id) return false;
+  if (user.is_coach === 1 && person.coach_id === user.id) return true;
+  const head = academyOf(user);
+  if (!head) return false;
+  if (person.id === head) return user.id !== head; // a manager sees the head coach's own sessions
+  if (person.coach_id === head || person.head_id === head) return true;
+  return !!person.coach_id && !!get('SELECT id FROM users WHERE id = ? AND head_id = ? AND is_coach = 1', person.coach_id as string, head);
+}
 
 const cleanHand = (v: unknown): 'R' | 'L' | 'auto' => (v === 'R' || v === 'L' ? v : 'auto');
 
@@ -126,6 +145,8 @@ function toUser(u: Row): User {
     name: u.name as string,
     isCoach: u.is_coach === 1,
     isAdmin: isAdmin(u),
+    isManager: u.is_manager === 1 && !!u.head_id,
+    head: u.head_id ? ((h) => (h ? { id: h.id as string, name: h.name as string } : null))(get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.head_id as string)) : null,
     hand: cleanHand(u.hand),
     coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
   };
@@ -142,9 +163,9 @@ function auth(req: IncomingMessage): Row {
 function readableSession(user: Row, id: string): Row {
   if (!UUID.test(id)) fail(400, 'invalid session id');
   const s = get(
-    `SELECT s.*, o.name AS owner_name, o.coach_id AS owner_coach
+    `SELECT s.*, o.name AS owner_name, o.coach_id AS owner_coach, o.head_id AS owner_head
        FROM sessions s JOIN users o ON o.id = s.user_id WHERE s.id = ?`, id);
-  if (!s || (s.user_id !== user.id && !isAdmin(user) && !(s.owner_coach === user.id && user.is_coach === 1))) fail(404, 'session not found');
+  if (!s || (s.user_id !== user.id && !isAdmin(user) && !oversees(user, { id: s.user_id, coach_id: s.owner_coach, head_id: s.owner_head }))) fail(404, 'session not found');
   return s as Row;
 }
 
@@ -243,7 +264,25 @@ route('PATCH', 'me', async (req) => {
   if ('isCoach' in body) {
     run('UPDATE users SET is_coach = ? WHERE id = ?', body.isCoach ? 1 : 0, user.id as string);
     // Someone who stops coaching no longer has players.
-    if (!body.isCoach) run('UPDATE users SET coach_id = NULL WHERE coach_id = ?', user.id as string);
+    if (!body.isCoach) {
+      run('UPDATE users SET coach_id = NULL WHERE coach_id = ?', user.id as string);
+      run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE head_id = ?', user.id as string);
+      if (user.is_manager !== 1) run('UPDATE users SET head_id = NULL WHERE id = ?', user.id as string);
+    }
+  }
+  // A coach joins an academy by choosing its head coach; that lets the head coach and managers see this coach's players.
+  if ('headId' in body) {
+    const headId = body.headId === null ? null : String(body.headId);
+    const me = get('SELECT * FROM users WHERE id = ?', user.id as string)!;
+    if (headId !== null) {
+      if (me.is_coach !== 1) fail(400, 'only a coach can join an academy as a coach');
+      if (headId === user.id) fail(400, 'you cannot be your own head coach');
+      const head = get('SELECT id, head_id, is_manager FROM users WHERE id = ? AND is_coach = 1', headId);
+      if (!head) fail(404, 'coach not found');
+      if (head!.head_id) fail(400, 'that coach belongs to another academy');
+      if (get('SELECT id FROM users WHERE head_id = ? AND is_manager = 0', user.id as string)) fail(400, 'coaches work under you, so you are a head coach yourself');
+    }
+    run('UPDATE users SET head_id = ?, is_manager = 0 WHERE id = ?', headId, user.id as string);
   }
   if ('coachId' in body) {
     const coachId = body.coachId === null ? null : String(body.coachId);
@@ -269,16 +308,82 @@ route('GET', 'coaches', (req, _res, _p, url): CoachListItem[] => {
 /** The players who have chosen the caller as their coach. */
 route('GET', 'players', (req): PlayerListItem[] => {
   const user = auth(req);
-  if (user.is_coach !== 1 && !isAdmin(user)) fail(403, 'only coaches have players');
+  const head = academyOf(user);
+  if (!head && !isAdmin(user)) fail(403, 'only coaches and managers have players');
   return all(
-    `SELECT u.id, u.name, u.email, u.hand, COUNT(s.id) AS sessions, MAX(s.date) AS last
-       FROM users u LEFT JOIN sessions s ON s.user_id = u.id WHERE (u.coach_id = ? OR ? = 1) AND u.id != ?
-       GROUP BY u.id ORDER BY last DESC, u.name`,
-    user.id as string, isAdmin(user) ? 1 : 0, user.id as string,
-  ).map((p) => ({
+    `SELECT u.id, u.name, u.email, u.hand, u.coach_id, u.head_id, c.name AS coach_name, COUNT(s.id) AS sessions, MAX(s.date) AS last
+       FROM users u LEFT JOIN sessions s ON s.user_id = u.id LEFT JOIN users c ON c.id = u.coach_id
+      WHERE u.id != ? GROUP BY u.id ORDER BY last DESC, u.name`,
+    user.id as string,
+  ).filter((p) => isAdmin(user) || oversees(user, p)).map((p) => ({
     id: p.id as string, name: (p.name as string) || (p.email as string).split('@')[0],
     sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null, hand: cleanHand(p.hand),
+    coach: p.coach_id ? { id: p.coach_id as string, name: (p.coach_name as string) || 'coach' } : null,
   }));
+});
+
+/** The caller's academy: the coaches under the head coach and the managers. A coach on their own gets an empty list. */
+route('GET', 'academy', (req): { head: { id: string; name: string } | null; canEdit: boolean; members: AcademyMember[] } => {
+  const user = auth(req);
+  const headId = academyOf(user);
+  if (!headId) fail(403, 'only coaches and managers have an academy');
+  const head = get('SELECT id, name FROM users WHERE id = ?', headId)!;
+  const members = all(
+    `SELECT u.id, u.name, u.email, u.is_manager, (SELECT COUNT(*) FROM users p WHERE p.coach_id = u.id) AS players
+       FROM users u WHERE u.head_id = ? ORDER BY u.is_manager DESC, u.name`, headId,
+  ).map((m): AcademyMember => ({ id: m.id as string, name: (m.name as string) || (m.email as string).split('@')[0], role: m.is_manager === 1 ? 'manager' : 'coach', players: m.players as number }));
+  return { head: { id: head.id as string, name: head.name as string }, canEdit: headId === user.id && !user.head_id, members };
+});
+
+/** Only a head coach changes the academy: a coach who does not work under someone else. */
+function headCoach(req: IncomingMessage): Row {
+  const user = auth(req);
+  if (user.is_coach !== 1 || user.head_id) fail(403, 'only the head coach can change the academy');
+  return user;
+}
+
+/** The head coach adds a coach or a manager. A new email gets a profile; an existing person can be made manager. */
+route('POST', 'academy/members', async (req) => {
+  const user = headCoach(req);
+  const body = await readJson(req);
+  const role = body.role === 'manager' ? 'manager' : 'coach';
+  const email = String(body.email ?? '').trim().toLowerCase();
+  if (!EMAIL.test(email) || email.length > 200) fail(400, 'enter a valid email address');
+  const existing = get('SELECT * FROM users WHERE email = ?', email);
+  if (existing) {
+    if (existing.id === user.id) fail(400, 'that is you');
+    if (existing.head_id && existing.head_id !== user.id) fail(409, 'that person already belongs to another academy');
+    // An existing coach joins by choosing their head coach themselves: it opens their players to the academy.
+    if (existing.is_coach === 1 && existing.head_id !== user.id) fail(409, 'that person is a coach with a profile already. Ask them to open their profile and choose you under "My head coach".');
+    if (role === 'coach' && existing.head_id !== user.id) fail(409, 'that person already has a profile. Ask them to open their profile and choose you under "My head coach".');
+    run('UPDATE users SET head_id = ?, is_manager = ? WHERE id = ?', user.id as string, role === 'manager' ? 1 : 0, existing.id as string);
+    return { id: existing.id as string, name: existing.name as string };
+  }
+  const name = cleanName(body.name);
+  const id = randomUUID();
+  run('INSERT INTO users (id, email, name, is_coach, hand, created_at, head_id, is_manager) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    id, email, name, role === 'coach' ? 1 : 0, 'auto', new Date().toISOString(), user.id as string, role === 'manager' ? 1 : 0);
+  return { id, name };
+});
+
+route('DELETE', 'academy/members/:id', (req, _res, [id]) => {
+  const user = headCoach(req);
+  if (!get('SELECT id FROM users WHERE id = ? AND head_id = ?', id, user.id as string)) fail(404, 'not in your academy');
+  run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE id = ?', id);
+  return { ok: true };
+});
+
+/** The head coach moves a player of the academy to another of its coaches (or to themselves). */
+route('PATCH', 'academy/players/:id', async (req, _res, [id]) => {
+  const user = headCoach(req);
+  const body = await readJson(req);
+  const coachId = String(body.coachId ?? '');
+  const player = get('SELECT id, coach_id, head_id FROM users WHERE id = ?', id);
+  if (!player || !player.coach_id || !oversees(user, player)) fail(404, 'player not found');
+  if (coachId !== user.id && !get('SELECT id FROM users WHERE id = ? AND head_id = ? AND is_coach = 1', coachId, user.id as string)) fail(404, 'coach not in your academy');
+  if (coachId === id) fail(400, 'a coach cannot coach themselves');
+  run('UPDATE users SET coach_id = ? WHERE id = ?', coachId, id);
+  return { ok: true };
 });
 
 /** An admin sets up a profile for someone; that person then signs in with the same email. */
@@ -319,12 +424,12 @@ route('GET', 'sessions/:id/overlapping', (req, _res, [id]) => {
   const end = Date.parse(s.date as string), start = end - (s.duration as number) * 1000;
   if (!Number.isFinite(end)) return [];
   const rows = all(
-    `SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, s.user_id, o.name AS owner_name, o.coach_id AS owner_coach
+    `SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, s.user_id, o.name AS owner_name, o.coach_id AS owner_coach, o.head_id AS owner_head
        FROM sessions s JOIN users o ON o.id = s.user_id
       WHERE s.id != ? AND s.date > ? AND s.date < ? ORDER BY s.date DESC LIMIT 200`,
     id, new Date(start).toISOString(), new Date(end + 4 * 3600_000).toISOString());
   return rows
-    .filter((r) => r.user_id === user.id || isAdmin(user) || (r.owner_coach === user.id && user.is_coach === 1))
+    .filter((r) => r.user_id === user.id || isAdmin(user) || oversees(user, { id: r.user_id, coach_id: r.owner_coach, head_id: r.owner_head }))
     .filter((r) => { const e = Date.parse(r.date as string), b = e - (r.duration as number) * 1000; return Math.min(e, end) - Math.max(b, start) >= 20_000; })
     .slice(0, 10)
     .map((r) => ({ ...listItem(r), owner: (r.owner_name as string) || 'player' }));

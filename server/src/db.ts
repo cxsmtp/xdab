@@ -71,5 +71,8 @@ export function openDb(dataDir: string): DatabaseSync {
   // Added after the first release: the racket hand saved on a profile.
   const cols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
   if (!cols.some((c) => c.name === 'hand')) db.exec("ALTER TABLE users ADD COLUMN hand TEXT NOT NULL DEFAULT 'auto'");
+  // An academy: a head coach, the coaches under them (head_id), and managers who see what the head coach sees.
+  if (!cols.some((c) => c.name === 'head_id')) db.exec('ALTER TABLE users ADD COLUMN head_id TEXT');
+  if (!cols.some((c) => c.name === 'is_manager')) db.exec('ALTER TABLE users ADD COLUMN is_manager INTEGER NOT NULL DEFAULT 0');
   return db;
 }

@@ -82,6 +82,18 @@ export interface User {
   /** The racket hand saved on the profile. */
   hand?: 'R' | 'L' | 'auto';
   coach: { id: string; name: string } | null;
+  /** The head coach of the academy this person coaches in or manages; missing for a head coach or a coach on their own. */
+  head?: { id: string; name: string } | null;
+  /** Sees everything the head coach sees, without being able to change the academy. */
+  isManager?: boolean;
+}
+
+/** Someone in a head coach's academy: a coach under them, or a manager. */
+export interface AcademyMember {
+  id: string;
+  name: string;
+  role: 'coach' | 'manager';
+  players: number;
 }
 
 export interface CoachListItem {
@@ -96,6 +108,8 @@ export interface PlayerListItem {
   sessions: number;
   lastSession: string | null;
   hand?: 'R' | 'L' | 'auto';
+  /** Whose player this is, when the list covers more than one coach. */
+  coach?: { id: string; name: string } | null;
 }
 
 export interface Note {

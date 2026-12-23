@@ -11,8 +11,11 @@ const BASE = `http://localhost:${PORT}/api`;
 let proc: ChildProcess;
 let dataDir: string;
 
+/** Set to make the following calls come from another address, as different people's phones do (sign-in is limited per address). */
+let fromAddress = '';
 async function call(method: string, path: string, opts: { token?: string; body?: unknown; raw?: Buffer; type?: string } = {}) {
   const headers: Record<string, string> = {};
+  if (fromAddress) headers['x-forwarded-for'] = fromAddress;
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
   if (opts.raw) headers['content-type'] = opts.type ?? 'audio/webm';
@@ -195,5 +198,65 @@ describe('admin', () => {
     expect(ver.body.user.id).toBe(made.body.id);
     const mine = await call('GET', 'sessions', { token: ver.body.token });
     expect(mine.body.map((x: any) => x.id)).toEqual([id]);
+  });
+});
+
+describe('academy: head coach, coaches under them, manager', () => {
+  it('lets each person see exactly what their place in the academy allows', async () => {
+    fromAddress = '10.9.9.1';
+    const head = await signIn('head@example.com', 'Head', { isCoach: true });
+    const other = await signIn('otherhead@example.com', 'Other head', { isCoach: true });
+    // The head coach adds a junior coach and a manager by email; they sign in later with that email.
+    expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'junior@example.com', name: 'Junior', role: 'coach' } })).status).toBe(200);
+    expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'manager@example.com', name: 'Manager', role: 'manager' } })).status).toBe(200);
+    const junior = await signIn('junior@example.com', 'Junior');
+    const junior2 = await signIn('junior2@example.com', 'Junior two', { isCoach: true });
+    const manager = await signIn('manager@example.com', 'Manager');
+    expect(junior.user.isCoach).toBe(true);
+    expect(junior.user.head.name).toBe('Head');
+    expect(manager.user.isManager).toBe(true);
+    // An existing coach joins by choosing the head coach themselves.
+    expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'junior2@example.com', name: 'x', role: 'coach' } })).status).toBe(409);
+    expect((await call('PATCH', 'me', { token: junior2.token, body: { headId: head.user.id } })).status).toBe(200);
+
+    fromAddress = '10.9.9.2';
+    const p1 = await signIn('p1@example.com', 'Player one', { coachId: junior.user.id });
+    const p2 = await signIn('p2@example.com', 'Player two', { coachId: junior2.user.id });
+    const p3 = await signIn('p3@example.com', 'Player three', { coachId: other.user.id });
+    const ids = { p1: randomUUID(), p2: randomUUID(), p3: randomUUID() };
+    for (const [p, id] of [[p1, ids.p1], [p2, ids.p2], [p3, ids.p3]] as const) expect((await call('PUT', `sessions/${id}`, { token: p.token, body: session(id) })).status).toBe(200);
+
+    const sees = async (who: { token: string }, id: string) => (await call('GET', `sessions/${id}`, { token: who.token })).status === 200;
+    const names = async (who: { token: string }) => ((await call('GET', 'players', { token: who.token })).body as { name: string }[]).map((p) => p.name).sort();
+    // A junior coach sees only their own students.
+    expect(await sees(junior, ids.p1)).toBe(true);
+    expect(await sees(junior, ids.p2)).toBe(false);
+    expect(await names(junior)).toEqual(['Player one']);
+    // The head coach and the manager see the whole academy, and nothing outside it.
+    for (const who of [head, manager]) {
+      expect(await sees(who, ids.p1)).toBe(true);
+      expect(await sees(who, ids.p2)).toBe(true);
+      expect(await sees(who, ids.p3)).toBe(false);
+      expect((await names(who)).filter((n) => n.startsWith('Player'))).toEqual(['Player one', 'Player two']);
+    }
+    expect(await sees(other, ids.p1)).toBe(false);
+    expect(await sees(p1, ids.p2)).toBe(false);
+
+    // Only the head coach changes the academy.
+    const academy = await call('GET', 'academy', { token: manager.token });
+    expect(academy.body.canEdit).toBe(false);
+    expect(academy.body.members.map((m: { name: string; role: string }) => `${m.name}:${m.role}`).sort()).toEqual(['Junior two:coach', 'Junior:coach', 'Manager:manager']);
+    expect((await call('PATCH', `academy/players/${p1.user.id}`, { token: manager.token, body: { coachId: junior2.user.id } })).status).toBe(403);
+    expect((await call('PATCH', `academy/players/${p1.user.id}`, { token: junior.token, body: { coachId: junior2.user.id } })).status).toBe(403);
+    expect((await call('PATCH', `academy/players/${p3.user.id}`, { token: head.token, body: { coachId: junior.user.id } })).status).toBe(404);
+    // The head coach moves a player to another coach: the old coach stops seeing them.
+    expect((await call('PATCH', `academy/players/${p1.user.id}`, { token: head.token, body: { coachId: junior2.user.id } })).status).toBe(200);
+    expect(await sees(junior, ids.p1)).toBe(false);
+    expect(await sees(junior2, ids.p1)).toBe(true);
+    // Removing the manager ends their view.
+    expect((await call('DELETE', `academy/members/${manager.user.id}`, { token: head.token })).status).toBe(200);
+    expect(await sees(manager, ids.p1)).toBe(false);
+    expect((await call('GET', 'players', { token: manager.token })).status).toBe(403);
+    fromAddress = '';
   });
 });

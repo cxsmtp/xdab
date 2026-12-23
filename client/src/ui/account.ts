@@ -121,6 +121,28 @@ function profile(app: App, user: User, welcome = false, message = '') {
   };
   renderCoach();
 
+  // A coach can work under a head coach: that opens this coach's players to the head coach and the academy's managers.
+  const headBox = h('div', { class: 'field' });
+  if (user.isManager && user.head) headBox.replaceChildren(h('p', {}, 'You are a manager for ', h('strong', {}, user.head.name), '\u2019s academy. You see every player and session in it.'));
+  else if (user.head) headBox.replaceChildren(
+    h('p', {}, 'Your head coach: ', h('strong', {}, user.head.name), '. They and the academy\u2019s managers can see your players\u2019 sessions.'),
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: () => void apply({ headId: null }, 'You left the academy. Your players stay with you.') }, 'Leave academy')));
+  else {
+    const results = h('ul', { class: 'history' });
+    const search = h('input', { type: 'search', placeholder: 'Search head coaches by name', 'aria-label': 'Search head coaches by name' });
+    let seq = 0;
+    search.addEventListener('input', async () => {
+      const mine = ++seq;
+      if (!search.value.trim()) return void results.replaceChildren();
+      const r = await searchCoaches(search.value);
+      if (mine !== seq) return;
+      results.replaceChildren(...(r.ok && r.data.length
+        ? r.data.map((c) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => void apply({ headId: c.id }, `You now coach under ${c.name}.`) }, c.name)))
+        : [h('li', { class: 'hint' }, r.ok ? 'No coach by that name.' : r.error)]));
+    });
+    headBox.replaceChildren(h('p', { class: 'hint' }, 'If you coach in an academy, choose its head coach. They will see your players and their sessions. Leave this empty if you coach on your own or you are the head coach.'), search, results);
+  }
+
   page(app, welcome || !user.name ? 'Welcome: set up your profile' : 'Your profile',
     h('form', {
       class: 'card',
@@ -140,10 +162,11 @@ function profile(app: App, user: User, welcome = false, message = '') {
       error, status,
     ),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
+    (user.isCoach || !!user.isManager) && h('section', { class: 'card' }, h('h2', {}, user.isManager ? 'Academy' : 'My head coach'), headBox),
     !!user.isAdmin && driveCard(),
-    (user.isCoach || !!user.isAdmin) && !!user.name && h('section', { class: 'card' },
-      h('h2', {}, user.isAdmin ? 'Admin' : 'Coaching'),
-      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players')),
+    (user.isCoach || !!user.isAdmin || !!user.isManager) && !!user.name && h('section', { class: 'card' },
+      h('h2', {}, user.isAdmin ? 'Admin' : user.isManager ? 'Academy' : 'Coaching'),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : user.isManager ? 'Academy players' : 'My players')),
     ),
     h('div', { class: 'actions' },
       !!user.name && h('button', { type: 'button', class: 'primary', onclick: () => app.go('setup') }, 'Done'),

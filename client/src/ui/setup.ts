@@ -152,7 +152,7 @@ export function setupScreen(app: App) {
     h('main', { class: 'page' },
       h('header', { class: 'brand row' },
         h('div', { class: 'grow' }, h('h1', {}, 'XDab'), h('p', {}, 'Badminton stroke and movement coach')),
-        (user?.isCoach || user?.isAdmin) && h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : 'My players'),
+        (user?.isCoach || user?.isAdmin || user?.isManager) && h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : user.isManager ? 'Academy' : 'My players'),
         h('button', { type: 'button', onclick: () => app.go('account') }, user ? user.name || 'Profile' : 'Sign in'),
       ),
       h('section', { class: 'card' },
