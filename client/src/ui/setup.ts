@@ -23,6 +23,7 @@ export function setupScreen(app: App) {
     renderPlayers();
   };
 
+  const groupHint = h('p', { class: 'hint', hidden: !s.coachView }, 'For a feeder with a queue of players, or a group rally. Everyone on the court is read, up to two on each side at a time, and people are counted. Players swap places, so results are per position on the court, not per person. Names can be left empty.');
   const renderPlayers = () => {
     const n = s.format === 'singles' ? 1 : 2;
     const row = (team: 'us' | 'them', i: number) => {
@@ -157,7 +158,9 @@ export function setupScreen(app: App) {
       h('section', { class: 'card' },
         h('h2', {}, 'Session'),
         segmented([{ value: 'practice', label: 'Practice' }, { value: 'match', label: 'Match' }], s.mode, (v) => (s.mode = v)),
-        segmented([{ value: 'singles', label: 'Singles' }, { value: 'doubles', label: 'Doubles' }], s.format, (v) => { s.format = v; renderPlayers(); }),
+        segmented<'singles' | 'doubles' | 'group'>([{ value: 'singles', label: 'Singles' }, { value: 'doubles', label: 'Doubles' }, { value: 'group', label: 'Group (coach view)' }], s.coachView ? 'group' : s.format,
+          (v) => { s.coachView = v === 'group'; s.format = v === 'singles' ? 'singles' : 'doubles'; groupHint.hidden = !s.coachView; renderPlayers(); }),
+        groupHint,
         forWho,
         players,
       ),

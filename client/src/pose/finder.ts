@@ -50,6 +50,9 @@ export class PlayerFinder {
     }
   }
 
+  /** People being followed on each half of the court right now. */
+  count() { let near = 0, far = 0; for (const t of this.tracks) if (t.misses <= 3) { if (t.far) far++; else near++; } return { near, far }; }
+
   /** For the evaluation overlay. */
   debug() { return { tiles: this.tiles, tracks: this.tracks.map((t) => t.box) }; }
 
@@ -57,10 +60,16 @@ export class PlayerFinder {
     // 1. Look closely at where each known player was, and search a few windows for anyone missing.
     const want = this.perSide * 2;
     // The near side is the one being coached: once everyone is found, it gets most of the readings.
-    const rest = this.tracks.length >= want && this.frame % FAR_EVERY !== 0;
+    const rest = !this.everyone && this.tracks.length >= want && this.frame % FAR_EVERY !== 0;
     const resting = new Set(rest ? this.tracks.filter((t) => t.far !== this.coachFar) : []);
+    // Coach view: everyone counts the same, so they take turns, two readings a frame, to keep the phone quick.
+    if (this.everyone && this.tracks.length > 2) {
+      const n = this.tracks.length, a = (this.frame * 2) % n, b = (this.frame * 2 + 1) % n;
+      this.tracks.forEach((t, i) => { if (i !== a && i !== b) resting.add(t); });
+    }
     const boxes = this.tracks.filter((t) => !resting.has(t)).map((t) => t.box);
-    const scans = this.tracks.length < want ? 3 : this.frame % 10 === 0 ? 1 : 0;
+    // In coach view one window is searched every frame: people come and go, and a short queue is normal.
+    const scans = this.everyone ? 1 : this.tracks.length < want ? 3 : this.frame % 10 === 0 ? 1 : 0;
     for (let i = 0; i < scans; i++) boxes.push(this.tiles[this.nextTile++ % this.tiles.length]);
     let cands: { pose: RawPose; c: Pt; q: number; size: number }[] = [];
     for (const box of boxes) {
@@ -99,6 +108,8 @@ export class PlayerFinder {
 
   /** Which side is being coached; the other side is only glanced at. Usually the near one. */
   coachFar = false;
+  /** Coach view: nobody is rested, everyone on the court is read in turn. */
+  everyone = false;
 
   private isFar(pose: RawPose) {
     const im = pose.image;

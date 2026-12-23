@@ -106,4 +106,10 @@ export interface SessionSetup {
   themHands?: Handedness[];
   voice: boolean;
   model: 'lite' | 'full';
+  /**
+   * Coach view: several players share the court (a feeder and a queue, or a group rally). Everyone on the
+   * court is read equally, up to two on each side at a time, and the number of people is counted.
+   * Players swap places, so the figures are for each position on the court, not for a named person.
+   */
+  coachView?: boolean;
 }

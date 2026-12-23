@@ -137,6 +137,7 @@ export class Session {
   nameOf(key: PlayerKey): string {
     const idx = Number(key.slice(-1)) - 1;
     const names = key.startsWith('us') ? this.setup.usNames : this.setup.themNames;
+    if (this.setup.coachView) return names[idx] || (key.startsWith('us') ? `Position ${idx + 1}` : `Other side ${idx + 1}`);
     return names[idx] || (key.startsWith('us') ? `Player ${idx + 1}` : `Opponent ${idx + 1}`);
   }
 

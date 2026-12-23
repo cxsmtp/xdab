@@ -60,6 +60,7 @@ export async function liveScreen(app: App) {
     lines = projectLines(H.toImage);
     session.toImage = H.toImage;
     finder.coachFar = session.usSide === 'far';
+    finder.everyone = !!setup.coachView;
   };
   useCourt();
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
@@ -210,6 +211,7 @@ export async function liveScreen(app: App) {
   const marks: NonNullable<SavedSession['marks']> = [];
   const tagPanel = h('div', { class: 'tags', hidden: true });
   const tagNow = h('span', { class: 'fps' });
+  const peopleEl = h('span', { class: 'fps' });
   const current: Record<string, string> = {};
   const TAGS: { kind: 'activity' | 'people' | 'stroke' | 'direction'; title: string; values: string[]; many?: boolean }[] = [
     { kind: 'activity', title: 'What is going on', values: ['Match', 'Rally', 'Hand feeding', 'Racket feeding', 'Single stroke', 'Footwork only', 'Break'] },
@@ -333,6 +335,12 @@ export async function liveScreen(app: App) {
       return;
     }
     session.onFrame(t, tracked);
+    if (setup.coachView && finder && session.elapsed - peopleT >= 2 && people.length < 9000) {
+      peopleT = session.elapsed;
+      const c = finder.count();
+      people.push(Math.round(peopleT), c.near, c.far);
+      peopleEl.textContent = `${c.near + c.far} on court`;
+    }
     // Once the session has settled, keep a small picture of each coached player so they can be named later.
     if (allFrames % 20 === 10) for (const p of tracked) if (session.teamOf(p.slot) === 'us') snap(p);
     // How big the coached player is in the picture: too small and neither the body nor the shuttle can be read well.
@@ -487,6 +495,8 @@ export async function liveScreen(app: App) {
   }
 
   let sizeSum = 0, sizeN = 0, courtMoves = 0;
+  const people: number[] = [];
+  let peopleT = -10;
   const moveTimes: number[] = [];
   const photos: Record<string, string> = {};
   const photoSize: Record<string, number> = {};
@@ -543,6 +553,7 @@ export async function liveScreen(app: App) {
       flightLog: session.flightLog,
       flightPaths: session.flightPaths,
       moves: session.moveLog,
+      ...(people.length ? { people } : {}),
       ...(Object.keys(photos).length ? { photos } : {}),
       ...(marks.length ? { marks } : {}),
       // Frame times run on the page's own clock; this turns the first one into real time.
@@ -562,7 +573,7 @@ export async function liveScreen(app: App) {
   app.root.replaceChildren(
     h('div', { class: 'screen live' },
       stage.el,
-      h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl, tagNow),
+      h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl, peopleEl, tagNow),
       tagPanel,
       notice,
       h('div', { class: 'hud bottom' },

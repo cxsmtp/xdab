@@ -104,7 +104,9 @@ export function summaryScreen(app: App, input: SummaryInput) {
   const usKeys = Array.from({ length: n }, (_, i) => `us${i + 1}`);
   const name = (key: string) => {
     const i = Number(key.slice(-1)) - 1;
-    return (key.startsWith('us') ? setup.usNames[i] : setup.themNames[i]) || (key.startsWith('us') ? `Player ${i + 1}` : `Opponent ${i + 1}`);
+    const given = key.startsWith('us') ? setup.usNames[i] : setup.themNames[i];
+    if (setup.coachView) return given || (key.startsWith('us') ? `Position ${i + 1}` : `Other side ${i + 1}`);
+    return given || (key.startsWith('us') ? `Player ${i + 1}` : `Opponent ${i + 1}`);
   };
 
   const allRows: (TechniqueRow & { who: string })[] = usKeys.flatMap((k) => (sm.technique[k] ?? []).map((r) => ({ ...r, who: name(k) })));
@@ -162,6 +164,19 @@ export function summaryScreen(app: App, input: SummaryInput) {
     mapCard.hidden = false;
   });
   lookForMap(5);
+
+  // Coach view: how many people were on the court.
+  const groupLine = (() => {
+    const p = saved.people;
+    if (!setup.coachView || !p || p.length < 3) return null;
+    const totals: number[] = [];
+    for (let i = 0; i + 2 < p.length; i += 3) totals.push(p[i + 1] + p[i + 2]);
+    const count = new Map<number, number>();
+    for (const n of totals) count.set(n, (count.get(n) ?? 0) + 1);
+    const usual = [...count].sort((a, b) => b[1] - a[1])[0][0], most = Math.max(...totals);
+    const many = (n: number) => (n >= 6 ? '6 or more' : String(n));
+    return h('p', {}, `Coach view. People on court: usually ${many(usual)}, at most ${many(most)}. Figures are for each position on the court, since players swap places.`);
+  })();
 
   // The same play recorded from the other end: join the two into one exchange.
   const pairCard = h('section', { class: 'card', hidden: true });
@@ -342,7 +357,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
     h('main', { class: 'page' },
       h('header', { class: 'brand' },
         h('h1', {}, asCoach ? `${saved.owner!.name}: session` : 'Session summary'),
-        h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.format} · ${fmtTime(sm.duration)}`),
+        h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.coachView ? 'group' : setup.format} · ${fmtTime(sm.duration)}`),
         sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
         saved.marks?.length ? h('p', { class: 'hint' }, `Tagged: ${saved.marks.map((m) => `${fmtTime(m.t)} ${m.value}${m.kind === 'people' ? ' on court' : ''}`).join(' · ')}`) : null,
         saved.info && h('p', { class: 'hint' }, `${saved.info.version ? `${saved.info.version} · ` : ''}${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.mic?.startsWith('off') ? `microphone ${saved.info.mic}` : `${saved.info.hits} hits heard`}`),
@@ -356,6 +371,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
+      groupLine && h('section', { class: 'card' }, h('h2', {}, 'Group'), groupLine),
       whoCard, handCard, mapCard, pairCard,
       notesPanel({ sessionId: saved.id, own: isLocal }, asCoach),
       ...usKeys.map((k) => {

@@ -27,6 +27,8 @@ export interface SavedSession {
   flightPaths?: number[][];
   /** Every stroke of the session, one compact row each. */
   log?: StrokeLogEntry[];
+  /** Coach view: people standing on the court over time: t (s), near side, far side, repeated every two seconds. */
+  people?: number[];
   /** A small picture of each player on the coached side, by slot, so they can be named afterwards. */
   photos?: Record<string, string>;
   /** Filled in by the server when someone else's session is read (a coach viewing a player). */
