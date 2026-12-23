@@ -72,11 +72,11 @@ export async function liveScreen(app: App) {
   const shuttleLayer = h('canvas', { class: 'overlay' });
   stage.frame.append(shuttleLayer);
   const sctx = shuttleLayer.getContext('2d')!;
-  const ours = new Set<number>();
   let trail: { x: number; y: number; at: number }[] = [];
   const drawShuttle = (dots: { id: number; x: number; y: number }[]) => {
     const now = performance.now();
-    for (const d of dots) if (ours.has(d.id)) trail.push({ x: d.x, y: d.y, at: now });
+    const aspect = stage.frame.clientWidth / Math.max(1, stage.frame.clientHeight);
+    for (const d of dots) if (session.dotCounts(d.id, d.x, d.y, aspect)) trail.push({ x: d.x, y: d.y, at: now });
     trail = trail.filter((p) => now - p.at < 700);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(stage.frame.clientWidth * dpr), hgt = Math.round(stage.frame.clientHeight * dpr);
@@ -377,7 +377,7 @@ export async function liveScreen(app: App) {
   }
 
   // The shuttle is followed frame by frame, in the background where the browser allows it.
-  const eyes = watchShuttle(app.source === 'camera' ? app.stream : null, app.turn, (f, w, hgt) => { if (session.onFlight(f, w, hgt)) ours.add(f.id); }, drawShuttle);
+  const eyes = watchShuttle(app.source === 'camera' ? app.stream : null, app.turn, (f, w, hgt) => { session.onFlight(f, w, hgt); }, drawShuttle);
 
   // A phone that is propped up or hand-held drifts. Every few seconds the court is looked for
   // again, and the outline follows it when two looks in a row agree on a new place.
@@ -415,7 +415,7 @@ export async function liveScreen(app: App) {
       c.beginPath(); c.arc(path[path.length - 2] * pic.width, path[path.length - 1] * pic.height, 4, 0, Math.PI * 2); c.fillStyle = '#ffd400'; c.fill();
     }
     c.fillStyle = '#fff'; c.font = '600 18px system-ui, sans-serif';
-    c.fillText(`Shuttle flights followed: ${session.flightPaths.length}  ·  ignored (not from a player): ${session.flightsElsewhere}`, 14, 26);
+    c.fillText(`Shuttle flights followed: ${session.flightPaths.length}  ·  ignored: ${session.flightsElsewhere} not from a player, ${session.flightsWithin} arm or racket`, 14, 26);
     return new Promise((resolve) => pic.toBlob((b) => resolve(b ?? new Blob()), 'image/jpeg', 0.85));
   }
 

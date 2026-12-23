@@ -94,6 +94,8 @@ export class Session {
   /** Seconds since the session's first frame. */
   get elapsed() { return this.startT === null ? 0 : Math.round((this.lastT - this.startT) * 100) / 100; }
   flightsSeen = 0;
+  /** Movements that looked like flights but never left the player's reach (arm, racket, shuttle bounced on the strings). */
+  flightsWithin = 0;
   private elsewhere = new Set<number>();
   /** Paths of the flights that counted: x, y, x, y… as shares of the picture. */
   readonly flightPaths: number[][] = [];
@@ -101,7 +103,7 @@ export class Session {
   flightsElsewhere = 0;
   /** Every finished flight, compact, for the saved session (at most 400). */
   readonly flightLog: number[][] = [];
-  private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent; taken?: boolean }[] = [];
+  private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent; taken?: boolean; centre?: Pt }[] = [];
   /** Where each side's player was last seen in the picture (0..1), and their torso height there. */
   private sideSeen: { near?: { x: number; y: number; torso: number }; far?: { x: number; y: number; torso: number } } = {};
   /** Times of recent sounds, clear or faint. */
@@ -339,14 +341,19 @@ export class Session {
       if (!team) return false;
       const speed = Math.hypot(v.x, v.y);
       const back = hitter ? Math.hypot(start.x - hitter.x * width / height, start.y - hitter.y) / Math.max(speed, 1e-3) : 0.1;
-      rec = { id: f.id, hitT: p0.t - Math.min(c.maxBackdate, back), team: this.teamOf(team[0]), side, torso: hitter?.torso ?? 0.1 };
+      rec = { id: f.id, hitT: p0.t - Math.min(c.maxBackdate, back), team: this.teamOf(team[0]), side, torso: hitter?.torso ?? 0.1, ...(hitter ? { centre: { x: hitter.x * width / height, y: hitter.y } } : {}) };
       this.flights.push(rec);
       if (this.flights.length > 30) this.flights.shift();
-      this.flightsSeen++;
       const hitT = rec.hitT;
       const match = [...this.strokes].reverse().find((s) => Math.abs(s.t - hitT) <= c.sameAsStroke);
       if (match && match.team === rec.team) { match.shuttle = true; rec.stroke = match; }
       else if (match) rec.taken = true;
+    }
+    // An arm, a racket or a shuttle bounced on the strings moves too, but never gets away from the player.
+    // A flight is one only if it leaves the reach of whoever hit it.
+    if (f.ended) {
+      if (!this.beyondReach(rec, f.points.map((p) => ({ x: p.x / height, y: p.y / height })))) { this.flightsWithin++; return false; }
+      this.flightsSeen++;
     }
     // A stroke nobody heard and no swing showed is counted on the shuttle alone only once the flight is
     // over and was a real one: followed for a while and across some distance. A few sightings in a row
@@ -380,6 +387,17 @@ export class Session {
       }
     }
     return true;
+  }
+
+  private beyondReach(rec: { torso: number; centre?: Pt }, pts: Pt[]) {
+    const hc = rec.centre;
+    return !hc || pts.some((p) => Math.hypot(p.x - hc.x, p.y - hc.y) >= CFG.shuttle.leaveReach * rec.torso);
+  }
+
+  /** For the live red dot: is this sighting of flight `id` a shuttle in play (ours, and already clear of the hitter)? x, y are shares of the picture. */
+  dotCounts(id: number, x: number, y: number, aspect: number) {
+    const rec = this.flights.find((r) => r.id === id);
+    return !!rec && this.beyondReach(rec, [{ x: x * aspect, y }]);
   }
 
   /** How the shuttle flew says more about the stroke than the arm does: high and long, fast and flat, or slow and short. */
