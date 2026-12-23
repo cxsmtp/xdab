@@ -1,7 +1,7 @@
 import { driveOn, driveSent, sendToDrive, sessionZip } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
-import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, syncAll, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
+import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { cachedUser, syncAll, overlapping, getRemote, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession, saveSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
@@ -163,6 +163,43 @@ export function summaryScreen(app: App, input: SummaryInput) {
   });
   lookForMap(5);
 
+  // The same play recorded from the other end: join the two into one exchange.
+  const pairCard = h('section', { class: 'card', hidden: true });
+  const label = (t: string) => STROKE_LABEL[t as StrokeType] ?? t;
+  const showPair = (other: SavedSession, otherName: string) => {
+    const r = pairSessions(saved, other);
+    const me = setup.usNames[0] || 'This player';
+    const out = h('div', {});
+    if (!r || !r.strokes.length) out.append(h('p', {}, 'The two recordings do not share any strokes.'));
+    else {
+      const table = (who: string, rows: ReplyRow[]) => rows.length ? h('div', {},
+        h('h3', {}, `How ${who} answered`),
+        h('table', { class: 'strokes' },
+          h('thead', {}, h('tr', {}, h('th', {}, 'Came at them'), h('th', {}, 'Times'), h('th', {}, 'Hit back'), h('th', {}, 'After'))),
+          h('tbody', {}, ...rows.slice(0, 8).map((x) => h('tr', {},
+            h('td', {}, label(x.incoming)), h('td', {}, String(x.count)),
+            h('td', {}, x.replies.slice(0, 3).map((y) => `${label(y.type)} ${y.count}`).join(', ')),
+            h('td', {}, `${x.time.toFixed(1)} s`)))))) : null;
+      out.append(
+        h('p', {}, `${r.rallies.count} rallies seen from both ends in ${fmtTime(r.overlap)}. Longest ${r.rallies.longest} strokes, average ${r.rallies.average}.`),
+        table(me, r.replies.a) ?? '', table(otherName, r.replies.b) ?? '',
+        h('p', { class: 'hint' }, `Each phone supplies its own near player's strokes. The two phones' clocks were ${Math.abs(r.clockShift).toFixed(1)} s apart by this reckoning, so the reply times are good to about half a second.`),
+      );
+    }
+    pairCard.querySelector('.pair-out')?.remove();
+    out.className = 'pair-out';
+    pairCard.append(out);
+  };
+  if (getToken() && saved.clock) void overlapping(saved.id).then((r) => {
+    if (!r.ok || !r.data.length) return;
+    pairCard.hidden = false;
+    pairCard.append(h('h2', {}, 'Both ends'), h('p', { class: 'hint' }, 'Recorded at the same time on another phone. Pick one to join the two into one exchange.'),
+      h('div', { class: 'seg' }, ...r.data.map((o) => h('button', { type: 'button', onclick: async () => {
+        const got = await getRemote(o.id);
+        if (got.ok) showPair(got.data, got.data.setup.usNames[0] || o.owner);
+      } }, `${o.owner} · ${new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${fmtTime(o.duration)}`))));
+  });
+
   // A picture of each coached player taken during the session, with a name that can be filled in afterwards.
   const whoCard = h('section', { class: 'card', hidden: !saved.photos || !Object.keys(saved.photos).length });
   if (saved.photos) {
@@ -319,7 +356,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
-      whoCard, handCard, mapCard,
+      whoCard, handCard, mapCard, pairCard,
       notesPanel({ sessionId: saved.id, own: isLocal }, asCoach),
       ...usKeys.map((k) => {
         const st = sm.players[k];

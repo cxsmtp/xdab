@@ -312,6 +312,24 @@ route('GET', 'sessions/:id', (req, _res, [id]): SavedSession => {
   return { ...(JSON.parse(s.data as string) as SavedSession), owner: { id: s.user_id as string, name: s.owner_name as string } };
 });
 
+/** Other sessions this person may read that were recorded at the same time (the phone behind the other player). */
+route('GET', 'sessions/:id/overlapping', (req, _res, [id]) => {
+  const user = auth(req);
+  const s = readableSession(user, id);
+  const end = Date.parse(s.date as string), start = end - (s.duration as number) * 1000;
+  if (!Number.isFinite(end)) return [];
+  const rows = all(
+    `SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, s.user_id, o.name AS owner_name, o.coach_id AS owner_coach
+       FROM sessions s JOIN users o ON o.id = s.user_id
+      WHERE s.id != ? AND s.date > ? AND s.date < ? ORDER BY s.date DESC LIMIT 200`,
+    id, new Date(start).toISOString(), new Date(end + 4 * 3600_000).toISOString());
+  return rows
+    .filter((r) => r.user_id === user.id || isAdmin(user) || (r.owner_coach === user.id && user.is_coach === 1))
+    .filter((r) => { const e = Date.parse(r.date as string), b = e - (r.duration as number) * 1000; return Math.min(e, end) - Math.max(b, start) >= 20_000; })
+    .slice(0, 10)
+    .map((r) => ({ ...listItem(r), owner: (r.owner_name as string) || 'player' }));
+});
+
 route('PUT', 'sessions/:id', async (req, _res, [id]) => {
   const user = auth(req);
   if (!UUID.test(id)) fail(400, 'invalid session id');

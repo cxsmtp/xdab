@@ -101,6 +101,7 @@ export const listPlayers = () => request<PlayerListItem[]>('GET', 'players');
 
 // ---- sessions --------------------------------------------------------------
 export const listRemote = (player?: string) => request<SessionListItem[]>('GET', player ? `sessions?player=${player}` : 'sessions');
+export const overlapping = (id: string) => request<(SessionListItem & { owner: string })[]>('GET', `sessions/${id}/overlapping`);
 export const getRemote = (id: string) => request<SavedSession>('GET', `sessions/${id}`);
 export const deleteRemote = (id: string) => request<{ ok: true }>('DELETE', `sessions/${id}`);
 
