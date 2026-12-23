@@ -59,6 +59,7 @@ export async function liveScreen(app: App) {
     finder = new PlayerFinder(H.toImage, H.toCourt, size.width / size.height, setup.format === 'singles' ? 1 : 2);
     lines = projectLines(H.toImage);
     session.toImage = H.toImage;
+    finder.coachFar = session.usSide === 'far';
   };
   useCourt();
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
@@ -194,6 +195,8 @@ export async function liveScreen(app: App) {
     }
     if (res.gameWon) {
       session.swapEnds();
+      if (finder) finder.coachFar = session.usSide === 'far';
+      sideBtn.textContent = session.usSide === 'near' ? 'Coaching: near' : 'Coaching: far';
       notice.textContent = `Game to ${teamLabel(res.gameWon)}. Ends changed: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`;
     }
     renderScore();
@@ -248,6 +251,15 @@ export async function liveScreen(app: App) {
       setTimeout(() => { if (notice.textContent?.startsWith('Zoom changed')) notice.textContent = ''; }, 4000);
     });
   } }, `Zoom ${zr!.now}x`) : null;
+
+  // Who is being coached: normally the player nearest the camera, but in a feeding drill the feeder may stand nearest.
+  const sideBtn = h('button', { type: 'button', onclick: () => {
+    session.swapEnds();
+    if (finder) finder.coachFar = session.usSide === 'far';
+    sideBtn.textContent = session.usSide === 'near' ? 'Coaching: near' : 'Coaching: far';
+    marks.push({ t: session.elapsed, kind: 'activity', value: `Coaching the ${session.usSide} side` });
+    notice.textContent = `Now coaching the player ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`;
+  } }, 'Coaching: near');
 
   const noteBtn = recordButton(
     '● Coach note',
@@ -529,7 +541,7 @@ export async function liveScreen(app: App) {
       ),
       h('div', { class: 'hud tools' },
         board && undoBtn,
-        h('button', { type: 'button', onclick: () => { session.swapEnds(); notice.textContent = `Ends swapped: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`; } }, 'Swap ends'),
+        sideBtn,
         pauseBtn,
         zoomBtn,
         tagBtn,

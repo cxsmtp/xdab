@@ -58,7 +58,7 @@ export class PlayerFinder {
     const want = this.perSide * 2;
     // The near side is the one being coached: once everyone is found, it gets most of the readings.
     const rest = this.tracks.length >= want && this.frame % FAR_EVERY !== 0;
-    const resting = new Set(rest ? this.tracks.filter((t) => t.far) : []);
+    const resting = new Set(rest ? this.tracks.filter((t) => t.far !== this.coachFar) : []);
     const boxes = this.tracks.filter((t) => !resting.has(t)).map((t) => t.box);
     const scans = this.tracks.length < want ? 3 : this.frame % 10 === 0 ? 1 : 0;
     for (let i = 0; i < scans; i++) boxes.push(this.tiles[this.nextTile++ % this.tiles.length]);
@@ -96,6 +96,9 @@ export class PlayerFinder {
 
   /** Distance between two image points in frame widths. */
   private gap(a: Pt, b: Pt) { return Math.hypot(a.x - b.x, (a.y - b.y) / this.aspect); }
+
+  /** Which side is being coached; the other side is only glanced at. Usually the near one. */
+  coachFar = false;
 
   private isFar(pose: RawPose) {
     const im = pose.image;
