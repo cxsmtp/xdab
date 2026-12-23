@@ -113,7 +113,7 @@ export const CFG = {
     /** Fainter clicks than that are still reported, but only count when a swing is seen at the same moment. */
     weakContrast: 1.8,
     /** Racket-hand speed (m/s) that must go with a faint click. */
-    weakSwing: 2.0,
+    weakSwing: 3.0,
     /** ...and at least this loud in absolute terms (dB, 0 = full scale). */
     minLevel: -52,
     floor: 1e-4,
@@ -129,8 +129,11 @@ export const CFG = {
     /** Sound and picture are never perfectly in step: contact is looked for this long around the sound. */
     contactBefore: 0.08,
     contactAfter: 0.12,
-    /** A sound with nobody swinging at least this fast (m/s) is not a stroke. */
-    minSwing: 1.2,
+    /**
+     * A sound with nobody swinging at least this fast (m/s) is not a stroke, unless the shuttle is seen leaving.
+     * A hall is full of other courts' hits, so the picture has to agree with the sound.
+     */
+    minSwing: 2.0,
     /**
      * The sides take turns. The same side is credited twice in a row only if there was time for
      * an unheard hit in between (seconds) and its swing was this many times faster than anyone's
