@@ -30,7 +30,7 @@ function heatmap(heat: number[]): HTMLCanvasElement {
 
 const COLS = ['left', 'centre', 'right'], ROWS = ['front', 'mid', 'rear'];
 /** Which third of the court a shot of this kind lands in, counted from the net. */
-const DEPTH: Record<string, number> = { 'net-shot': 0, drop: 0, 'serve-low': 0, smash: 1, drive: 1, block: 1, clear: 2, lift: 2, 'serve-high': 2 };
+const DEPTH: Record<string, number> = { 'net-shot': 0, drop: 0, 'serve-low': 0, smash: 1, 'half-smash': 1, drive: 1, block: 1, clear: 2, lift: 2, 'serve-high': 2 };
 
 /**
  * The whole court drawn to scale with its lines, seen from behind the player: their half at the bottom

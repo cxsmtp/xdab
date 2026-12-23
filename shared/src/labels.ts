@@ -5,6 +5,7 @@ export const STROKE_LABEL: Record<StrokeType, string> = {
   'serve-high': 'High serve',
   clear: 'Toss',
   smash: 'Smash',
+  'half-smash': 'Half smash',
   drop: 'Drop',
   drive: 'Flat',
   block: 'Block',
@@ -14,7 +15,7 @@ export const STROKE_LABEL: Record<StrokeType, string> = {
 };
 
 export const STROKE_ORDER: StrokeType[] = [
-  'serve-low', 'serve-high', 'clear', 'smash', 'drop', 'drive', 'block', 'net-shot', 'net-kill', 'lift',
+  'serve-low', 'serve-high', 'clear', 'smash', 'half-smash', 'drop', 'drive', 'block', 'net-shot', 'net-kill', 'lift',
 ];
 
 export function describeStroke(s: StrokeEvent): string {

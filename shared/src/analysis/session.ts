@@ -445,7 +445,9 @@ export class Session {
     if (ev.type.startsWith('serve')) return;
     const high = rise >= c.highRise, fast = speed >= c.fastSpeed, slow = speed <= c.slowSpeed;
     let type: StrokeType = ev.type;
-    if (ev.category === 'overhead') type = high ? 'clear' : fast ? 'smash' : slow ? 'drop' : ev.type;
+    // A half smash is hit like a drop but comes down quicker: steep, and neither slow nor at full pace.
+    const down = pn.y - p0.y > 0.3 * torso * height;
+    if (ev.category === 'overhead') type = high ? 'clear' : fast ? 'smash' : slow ? 'drop' : down ? 'half-smash' : ev.type;
     else if (ev.category === 'under') type = high ? 'lift' : slow || ev.zone === 'front' ? 'net-shot' : ev.type;
     else type = high ? 'lift' : fast ? 'drive' : slow ? (ev.zone === 'front' ? 'net-shot' : 'block') : ev.type;
     ev.type = type;

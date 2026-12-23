@@ -36,6 +36,7 @@ export type StrokeType =
   | 'serve-low'
   | 'serve-high'
   | 'clear'
+  | 'half-smash'
   | 'smash'
   | 'drop'
   | 'drive'

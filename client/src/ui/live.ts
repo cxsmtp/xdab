@@ -428,12 +428,20 @@ export async function liveScreen(app: App) {
   // A phone that is propped up or hand-held drifts. Every few seconds the court is looked for
   // again, and the outline follows it when two looks in a row agree on a new place.
   let lastLook: ReturnType<typeof findCourt> = null;
-  const recheck = setInterval(() => {
-    if (stopped || relocating || video.paused) return;
+  // In the hand the court is looked for again straight away (twice a second) for as long as it keeps shifting.
+  let recheck = 0;
+  let unsettled = 0;
+  const lookAgain = () => {
+    if (stopped) return;
+    recheck = window.setTimeout(lookAgain, unsettled > 0 ? 500 : 1500);
+    if (relocating || video.paused) return;
     const d = findCourt(video, app.turn);
     const sure = !!d && d.confidence > AUTO_ACCEPT;
     const far = (a: { x: number; y: number }[], b: { x: number; y: number }[]) => Math.max(...a.map((c, i) => Math.hypot(c.x - b[i].x, c.y - b[i].y)));
-    if (sure && lastLook && far(d!.corners, lastLook.corners) < 0.03 && far(d!.corners, app.corners) > 0.012) {
+    const moved = sure && far(d!.corners, app.corners) > 0.012;
+    unsettled = moved ? 4 : Math.max(0, unsettled - 1);
+    // Two looks that agree, or one the finder is very sure of, move the outline.
+    if (moved && (d!.confidence >= 0.85 || (lastLook && far(d!.corners, lastLook.corners) < 0.03))) {
       // A real shift of the camera (not a tremble): the shuttle search compares pictures, so it is blind while the phone moves.
       if (far(d!.corners, app.corners) > 0.05) {
         courtMoves++;
@@ -449,7 +457,8 @@ export async function liveScreen(app: App) {
       useCourt();
     }
     lastLook = sure ? d : null;
-  }, 1500);
+  };
+  recheck = window.setTimeout(lookAgain, 1500);
 
   /** A still of the court with every shuttle flight that counted drawn on it. */
   function shuttlePicture(): Promise<Blob> {
@@ -503,7 +512,7 @@ export async function liveScreen(app: App) {
   function finish() {
     if (stopped) return;
     stopped = true;
-    clearInterval(recheck);
+    clearTimeout(recheck);
     clearInterval(fade);
     void shuttlePicture().then((b) => saveMap(sessionId, b));
     eyes.stop();

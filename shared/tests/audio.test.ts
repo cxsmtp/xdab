@@ -241,3 +241,22 @@ describe('strokes timed by sound', () => {
     expect(strokes[0].loud).toBeUndefined();
   });
 });
+
+describe('stroke type from the shuttle', () => {
+  // An overhead stroke read from the body alone, then corrected by how the shuttle left: its pace
+  // (in torso heights a second) and whether it climbed or came down.
+  const after = (vx: number, vy: number, dy: number) => {
+    const session = new Session({ mode: 'practice', format: 'singles', usNames: [], themNames: [], usHands: ['auto', 'auto'], voice: false, model: 'lite' });
+    const ev = { type: 'drop', category: 'overhead', zone: 'rear' } as unknown as StrokeEvent;
+    const points = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 400 + (vx * i) / 30, y: 200 + (dy * i) / 5, t: 1 + i / 30 }));
+    // torso = 0.1 of a 480-high picture = 48 px
+    (session as unknown as { refineFromFlight(e: StrokeEvent, f: Flight, h: number, torso: number): void }).refineFromFlight(ev, { id: 1, points, vx, vy, ended: true }, 480, 0.1);
+    return ev.type;
+  };
+  it('calls a steep, medium-paced overhead a half smash, between a drop and a smash', () => {
+    expect(after(60, 120, 30)).toBe('drop');        // about 2.8 torso heights a second
+    expect(after(120, 280, 60)).toBe('half-smash'); // about 6.3
+    expect(after(200, 480, 100)).toBe('smash');     // about 10.8
+    expect(after(60, -300, -140)).toBe('clear');    // climbs well above the hitter
+  });
+});
