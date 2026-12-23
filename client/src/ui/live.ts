@@ -13,6 +13,7 @@ import { Tracker } from '@xdab/shared';
 import { Scoreboard } from '@xdab/shared';
 import { cachedUser, syncAll } from '../api';
 import { VERSION } from '../version';
+import { setZoom, zoomRange } from '../camera';
 import { saveSession } from '../storage';
 import type { Feedback, SavedSession, SessionSetup, SlotId, StrokeEvent, Team, TrackedPose } from '@xdab/shared';
 import { createStage, type App } from './app';
@@ -234,6 +235,20 @@ export async function liveScreen(app: App) {
   tagPanel.append(h('button', { type: 'button', class: 'primary', onclick: () => (tagPanel.hidden = true) }, 'Done'));
   const tagBtn = cachedUser()?.isAdmin ? h('button', { type: 'button', onclick: () => (tagPanel.hidden = !tagPanel.hidden) }, 'Tag') : null;
 
+  // Zoom can be changed while recording; the court is found again by itself a moment later.
+  const zr = app.source === 'camera' ? zoomRange(app.stream) : null;
+  const zoomSteps = zr ? [...new Set([zr.min, 1, 1.5, 2, 3].filter((z) => z >= zr.min && z <= zr.max))].sort((a, b) => a - b) : [];
+  const zoomBtn = zoomSteps.length > 1 ? h('button', { type: 'button', onclick: () => {
+    const now = zoomRange(app.stream)?.now ?? zoomSteps[0];
+    const next = zoomSteps.find((z) => z > now + 0.01) ?? zoomSteps[0];
+    void setZoom(app.stream, next).then(() => {
+      zoomBtn!.textContent = `Zoom ${next}x`;
+      marks.push({ t: session.elapsed, kind: 'activity', value: `Zoom ${next}x` });
+      notice.textContent = 'Zoom changed: finding the court again…';
+      setTimeout(() => { if (notice.textContent?.startsWith('Zoom changed')) notice.textContent = ''; }, 4000);
+    });
+  } }, `Zoom ${zr!.now}x`) : null;
+
   const noteBtn = recordButton(
     '● Coach note',
     (recording) => {
@@ -397,12 +412,12 @@ export async function liveScreen(app: App) {
     const d = findCourt(video, app.turn);
     const sure = !!d && d.confidence > AUTO_ACCEPT;
     const far = (a: { x: number; y: number }[], b: { x: number; y: number }[]) => Math.max(...a.map((c, i) => Math.hypot(c.x - b[i].x, c.y - b[i].y)));
-    if (sure && lastLook && far(d!.corners, lastLook.corners) < 0.02 && far(d!.corners, app.corners) > 0.012) {
+    if (sure && lastLook && far(d!.corners, lastLook.corners) < 0.03 && far(d!.corners, app.corners) > 0.012) {
       app.corners = d!.corners;
       useCourt();
     }
     lastLook = sure ? d : null;
-  }, 3000);
+  }, 1500);
 
   /** A still of the court with every shuttle flight that counted drawn on it. */
   function shuttlePicture(): Promise<Blob> {
@@ -516,6 +531,7 @@ export async function liveScreen(app: App) {
         board && undoBtn,
         h('button', { type: 'button', onclick: () => { session.swapEnds(); notice.textContent = `Ends swapped: your side is now ${session.usSide === 'near' ? 'nearest' : 'furthest from'} the camera.`; } }, 'Swap ends'),
         pauseBtn,
+        zoomBtn,
         tagBtn,
         noteBtn,
         h('button', { type: 'button', class: 'danger', onclick: finish }, 'End'),
