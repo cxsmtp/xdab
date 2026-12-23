@@ -280,7 +280,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.format} · ${fmtTime(sm.duration)}`),
         sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
         saved.marks?.length ? h('p', { class: 'hint' }, `Tagged: ${saved.marks.map((m) => `${fmtTime(m.t)} ${m.value}${m.kind === 'people' ? ' on court' : ''}`).join(' · ')}`) : null,
-        saved.info && h('p', { class: 'hint' }, `${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.hits} hits heard`),
+        saved.info && h('p', { class: 'hint' }, `${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.mic?.startsWith('off') ? `microphone ${saved.info.mic}` : `${saved.info.hits} hits heard`}`),
         scoreLine && h('p', { class: 'final-score' }, `Score: ${scoreLine}`),
       ),
       h('section', { class: 'card' },

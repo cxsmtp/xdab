@@ -10,6 +10,8 @@ export interface HitListener {
   readonly active: boolean;
   /** The microphone stream, so the session's video can be recorded with sound. */
   readonly stream?: MediaStream;
+  /** Why the microphone is not in use, when it is not. */
+  readonly error?: string;
   stop(): void;
 }
 
@@ -44,14 +46,30 @@ function attach(ctx: Ctx, source: AudioNode, clock: () => number, onHit: (h: Hit
 export async function listenToMic(onHit: (h: Hit) => void): Promise<HitListener> {
   const ctx = makeContext();
   if (!ctx || !navigator.mediaDevices?.getUserMedia) return NONE;
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
-  } catch {
+  // Some phones refuse, or hang on, a microphone with the voice clean-up switched off. So: ask for the raw
+  // sound first, then with only the echo canceller off, then for whatever the phone gives. Each try is given
+  // a few seconds; a slow answer that arrives after that is closed again.
+  const tries: MediaTrackConstraints[] = [
+    { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+    { echoCancellation: false },
+    {},
+  ];
+  let stream: MediaStream | null = null;
+  let why = '';
+  for (const audio of tries) {
+    const asked = navigator.mediaDevices.getUserMedia({ audio: Object.keys(audio).length ? audio : true });
+    const got = await Promise.race([
+      asked.then((s) => s, (e: Error) => { why = e.name || 'error'; return null; }),
+      new Promise<'slow'>((r) => setTimeout(() => r('slow'), 5000)),
+    ]);
+    if (got === 'slow') { why = 'no answer from the microphone'; void asked.then((s) => s.getTracks().forEach((t) => t.stop()), () => {}); continue; }
+    if (got && got.getAudioTracks().length) { stream = got; break; }
+    // Permission refused: asking again will not help.
+    if (why === 'NotAllowedError' || why === 'SecurityError') break;
+  }
+  if (!stream) {
     void ctx.close();
-    return NONE;
+    return { ...NONE, error: why === 'NotAllowedError' ? 'microphone permission is off for this site' : why || 'no microphone' };
   }
   await ctx.resume().catch(() => {});
   const detach = attach(ctx, ctx.createMediaStreamSource(stream), () => performance.now() / 1000, onHit, false);

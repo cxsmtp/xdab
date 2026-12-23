@@ -371,6 +371,7 @@ export async function liveScreen(app: App) {
     void listenToMic(onHit).then((l) => {
       if (stopped) return l.stop();
       ears = l;
+      if (!l.active) notice.textContent = `The microphone is off (${l.error ?? 'not available'}), so hits cannot be heard and the video has no sound. Check that no other app is using the microphone, then end and start again.`;
       recording = startRecording(sessionId, app.stream, l.stream ?? null);
       if (recording.active) videoBegan = Date.now();
     });
@@ -445,6 +446,7 @@ export async function liveScreen(app: App) {
       info: {
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
+        mic: ears?.active ? 'on' : `off: ${ears?.error ?? 'not started'}`,
         shuttle: eyes.mode, flights: session.flightsSeen, hits: hitsHeard, eye: eyes.stats(),
       },
       flightLog: session.flightLog,

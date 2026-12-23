@@ -10,7 +10,7 @@ export interface SavedSession {
   summary: SessionSummary;
   score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
   /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
-  info?: { fps: number; video: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
+  info?: { fps: number; video: string; mic?: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number } };
   /**
    * Real clock times, so that sessions recorded on different phones (one behind each player) can be lined up.
    * `start` is the moment every `t` in this file counts from; `video` is when the video recording began.
