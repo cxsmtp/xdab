@@ -58,6 +58,8 @@ export interface StrokeLogEntry {
   fl?: [number, number, number];
   /** s = straight, c = cross-court, when the shuttle was followed far enough to tell. */
   dir?: 's' | 'c';
+  /** Roughly where across the court (m from the left line) the shot was heading, when `dir` is known. */
+  tx?: number;
   /** 1 when the shuttle was seen leaving in the right direction for this stroke. */
   sh?: 1;
   /** Loudness of the hit in dB against that side's usual hit, when the hit was heard. */

@@ -101,7 +101,7 @@ export class Session {
   flightsElsewhere = 0;
   /** Every finished flight, compact, for the saved session (at most 400). */
   readonly flightLog: number[][] = [];
-  private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent }[] = [];
+  private flights: { id: number; hitT: number; team: Team; side: 'near' | 'far'; torso: number; stroke?: StrokeEvent; taken?: boolean }[] = [];
   /** Where each side's player was last seen in the picture (0..1), and their torso height there. */
   private sideSeen: { near?: { x: number; y: number; torso: number }; far?: { x: number; y: number; torso: number } } = {};
   /** Times of recent sounds, clear or faint. */
@@ -345,9 +345,19 @@ export class Session {
       this.flightsSeen++;
       const hitT = rec.hitT;
       const match = [...this.strokes].reverse().find((s) => Math.abs(s.t - hitT) <= c.sameAsStroke);
-      if (match) {
-        if (match.team === rec.team) { match.shuttle = true; rec.stroke = match; }
-      } else if (this.possible(hitT, rec.team)) {
+      if (match && match.team === rec.team) { match.shuttle = true; rec.stroke = match; }
+      else if (match) rec.taken = true;
+    }
+    // A stroke nobody heard and no swing showed is counted on the shuttle alone only once the flight is
+    // over and was a real one: followed for a while and across some distance. A few sightings in a row
+    // near a moving player are not enough.
+    if (f.ended && !rec.stroke && !rec.taken) {
+      const p0 = f.points[0], pn = f.points[f.points.length - 1];
+      const travel = Math.hypot(pn.x - p0.x, pn.y - p0.y) / height / rec.torso;
+      const hitT = rec.hitT;
+      const later = this.strokes.find((s) => Math.abs(s.t - hitT) <= c.sameAsStroke);
+      if (later) { if (later.team === rec.team) { later.shuttle = true; rec.stroke = later; } }
+      else if (pn.t - p0.t >= c.aloneMinDur && travel >= c.aloneMinTravel && this.possible(hitT, rec.team)) {
         const pick = [...this.analyzers]
           .filter(([slot]) => this.teamOf(slot) === rec!.team)
           .map(([slot, an]) => ({ slot, an, sw: an.swingNear(hitT) }))
@@ -396,6 +406,7 @@ export class Session {
     if (!Number.isFinite(d1) || !Number.isFinite(d2)) return;
     if (Math.abs(d1) <= c.straightWithin && Math.abs(d2) <= c.straightWithin) ev.dir = 'straight';
     else if (Math.sign(d1) === Math.sign(d2) && Math.min(Math.abs(d1), Math.abs(d2)) >= c.crossBeyond) ev.dir = 'cross';
+    if (ev.dir) ev.toX = Math.round(Math.min(COURT_W, Math.max(0, ev.court.x + (d1 + d2) / 2)) * 10) / 10;
   }
 
   private refineFromFlight(ev: StrokeEvent, f: Flight, height: number, torso: number) {
@@ -564,6 +575,7 @@ export class Session {
         ...(s.source ? { src: s.source === 'heard' ? 'h' as const : s.source === 'shuttle' ? 'f' as const : 's' as const } : {}),
         ...(s.shuttle ? { sh: 1 as const } : {}),
         ...(s.dir ? { dir: s.dir === 'cross' ? 'c' as const : 's' as const } : {}),
+        ...(s.toX !== undefined ? { tx: s.toX } : {}),
         ...(s.flight ? { fl: [s.flight.speed, s.flight.rise, s.flight.dur] as [number, number, number] } : {}),
         ...(s.loud === undefined ? {} : { db: s.loud }),
         ...(bad.length ? { bad } : {}), ...(ok.length ? { ok } : {}),

@@ -1,12 +1,13 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import { appendFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { openDb } from './db.js';
-import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
+import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openStored, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
 import { mailConfigured, sendCode } from './mail.js';
 
 /**
@@ -472,6 +473,16 @@ route('GET', 'feed/:id/video', async (req, res, [id]) => {
   if (!v) fail(404, 'not found');
   res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store' });
   createReadStream(v!.file).pipe(res);
+  return res;
+});
+// The session's zip (video, data, shuttle picture) straight from Google Drive; nothing touches this server's disk.
+route('GET', 'feed/:id/zip', async (req, res, [id]) => {
+  feedAuth(req);
+  if (!UUID.test(id) || !driveConnected()) fail(404, 'not found');
+  const z = await openStored(id).catch((e) => fail(e instanceof DriveError ? e.status : 502, e instanceof DriveError ? e.message : 'Google Drive failed'));
+  if (!z) fail(404, 'not found');
+  res.writeHead(200, { 'content-type': 'application/zip', ...(z!.size ? { 'content-length': z!.size } : {}), 'cache-control': 'private, no-store' });
+  Readable.fromWeb(z!.body as import('node:stream/web').ReadableStream<Uint8Array>).pipe(res);
   return res;
 });
 // Once a video has been studied it is removed, so the store stays small.

@@ -160,6 +160,24 @@ async function folder(): Promise<string> {
   return cfg.folderId;
 }
 
+/**
+ * A session's zip as it sits in the Drive folder, for the analysis feed: nothing is kept on this server,
+ * the bytes are passed straight through. Null when no file for that session is there.
+ */
+export async function openStored(sessionId: string): Promise<{ body: ReadableStream<Uint8Array>; size: string | null; name: string } | null> {
+  const parent = await folder();
+  const q = encodeURIComponent(`'${parent}' in parents and name contains '${sessionId.slice(0, 8)}' and trashed = false`);
+  const list = await api(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size)&orderBy=createdTime desc&pageSize=5`);
+  if (!list.ok) throw new DriveError(502, `Google Drive could not list the folder (${list.status}).`);
+  const file = ((await list.json()) as { files?: { id: string; name: string; size?: string }[] }).files?.find((f) => f.name.includes(sessionId.slice(0, 8)));
+  if (!file) return null;
+  const tk = await token();
+  // No time limit here: a long video takes a while to pass through.
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, { headers: { authorization: `Bearer ${tk}` } }).catch(() => null);
+  if (!res?.ok || !res.body) throw new DriveError(502, 'Google Drive did not hand the file over.');
+  return { body: res.body, size: file.size ?? null, name: file.name };
+}
+
 /** Makes the folder and a test file, then removes the file: proof that uploads will work. */
 export async function testDrive() {
   const parent = await folder();

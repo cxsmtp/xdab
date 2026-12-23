@@ -167,3 +167,9 @@ a.button { display: inline-block; padding: 0.7rem 1rem; border-radius: 0.6rem; t
 .tags[hidden] { display: none; }
 .tags .seg { flex-wrap: wrap; }
 .tag-title { font-size: 0.8rem; color: var(--muted); }
+
+.maps { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-around; }
+.maps figure { margin: 0; text-align: center; }
+.maps figcaption { margin-top: 6px; font-weight: 600; }
+
+[hidden] { display: none !important; }

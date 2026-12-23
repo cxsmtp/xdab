@@ -36,7 +36,8 @@ export function watchShuttle(stream: MediaStream | null, turn: Turn, onFlight: O
         for (const f of e.data.flights) {
           // Wall-clock seconds to the page's own clock.
           const shift = performance.timeOrigin / 1000;
-          f.points.forEach((p) => (p.t -= shift));
+          // Flights that split from one another share their first points: copy, so each is shifted once.
+          f.points = f.points.map((p) => ({ ...p, t: p.t - shift }));
           onFlight(f, e.data.width, e.data.height);
         }
         if (e.data.dots?.length) onDots(e.data.dots.map((d) => ({ id: d.id, x: d.x / e.data.width, y: d.y / e.data.height })));

@@ -48,6 +48,9 @@ export const CFG = {
     startSlack: 0.03,
     /** How far back in time (s) a flight is traced towards the hitter: it is usually picked up just after the hit. */
     startBack: 0.12,
+    /** A flight counts as a stroke by itself only if followed this long (s) and this far (hitter torso heights). */
+    aloneMinDur: 0.2,
+    aloneMinTravel: 1.5,
     /** Straight or cross: sideways travel (m) below / above which a shot is called straight / cross, and the least time followed (s). */
     straightWithin: 1.0,
     crossBeyond: 1.6,

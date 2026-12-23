@@ -1,5 +1,5 @@
 import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
-import { currentCameraId, hasRememberedCamera, listCameras, openCamera, rememberCamera, type CameraInfo } from '../camera';
+import { currentCameraId, hasRememberedCamera, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { nextTurn, saveTurn } from '../frame';
 import { saveCorners } from '../storage';
@@ -25,7 +25,36 @@ export function calibrateScreen(app: App) {
   const title = h('strong', {}, 'Looking for the court…');
   const hint = h('span', { class: 'hint' }, 'Point the camera so the court nearest to you is in view.');
   const startBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Start');
-  const camBtn = h('button', { type: 'button', hidden: true }, 'Switch camera');
+  const camBtn = h('button', { type: 'button', hidden: true }, 'Camera');
+  // Every camera the phone reports, the zoom of the one in use, and how sharp or fast the picture is.
+  const picker = h('div', { class: 'tags', hidden: true });
+  const fillPicker = () => {
+    const now = currentCameraId(app.stream);
+    const pick = async (work: () => Promise<void>) => {
+      chosen = true;
+      try { await work(); } catch { hint.textContent = 'That camera could not be opened.'; }
+      rememberCamera(currentCameraId(app.stream));
+      reframe();
+      fillPicker();
+    };
+    const camRow = h('div', { class: 'seg' }, cameras.map((c) =>
+      h('button', { type: 'button', class: c.deviceId === now ? 'on' : '', onclick: () => void pick(() => switchTo(c.deviceId)) }, c.label)));
+    const z = zoomRange(app.stream);
+    const steps = z ? [...new Set([z.min, 1, 2, 3, 5].filter((v) => v >= z.min && v <= z.max))] : [];
+    const zoomRow = h('div', { class: 'seg' }, steps.map((v) =>
+      h('button', { type: 'button', class: Math.abs(v - z!.now) < 0.05 ? 'on' : '', onclick: () => void pick(() => setZoom(app.stream, v)) }, v === z!.min && v < 1 ? `Wide ${v}x` : `${v}x`)));
+    const q = quality();
+    const qRow = h('div', { class: 'seg' }, (['fast', 'sharp'] as const).map((v) =>
+      h('button', { type: 'button', class: v === q ? 'on' : '', onclick: () => void pick(async () => { setQuality(v); await switchTo(currentCameraId(app.stream)); }) },
+        v === 'fast' ? 'Fast (more frames, best for the shuttle)' : 'Sharp (full HD, fewer frames)')));
+    const size = app.stream?.getVideoTracks()[0]?.getSettings();
+    picker.replaceChildren(
+      h('div', { class: 'tag-title' }, `Cameras this phone lets the app use: ${cameras.length}`), camRow,
+      h('div', { class: 'tag-title' }, steps.length > 1 ? 'Zoom of this camera' : 'This camera has no zoom the app can set'), zoomRow,
+      h('div', { class: 'tag-title' }, `Picture${size?.width ? ` (now ${size.width}x${size.height}${size.frameRate ? `, ${Math.round(size.frameRate)} frames a second` : ''})` : ''}`), qRow,
+      h('button', { type: 'button', class: 'primary', onclick: () => (picker.hidden = true) }, 'Done'),
+    );
+  };
   const autoBtn = h('button', { type: 'button' }, 'Place by hand');
   // For a phone lying on its side with rotation locked: the picture turns a quarter at a time.
   const turnBtn = h('button', { type: 'button', title: 'Turn the picture if players appear sideways' }, 'Turn picture');
@@ -122,6 +151,8 @@ export function calibrateScreen(app: App) {
   /** Best view seen on each camera while scanning lenses. */
   const scores = new Map<string, number>();
   let scanning = false;
+  /** The user picked a camera or zoom by hand: no more automatic lens changes. */
+  let chosen = false;
 
   const switchTo = async (deviceId: string) => {
     app.stream?.getTracks().forEach((t) => t.stop());
@@ -134,12 +165,12 @@ export function calibrateScreen(app: App) {
 
   /** No court on this lens: try the others once each, then settle on the best. */
   const scanCameras = async () => {
-    if (scanning || cameras.length < 2) return;
+    if (scanning || chosen || cameras.filter((c) => c.rear).length < 2) return;
     scanning = true;
     const startId = currentCameraId(app.stream);
     try {
-      for (const cam of cameras) {
-        if (left || manual || scores.has(cam.deviceId)) continue;
+      for (const cam of cameras.filter((c) => c.rear)) {
+        if (left || manual || chosen || scores.has(cam.deviceId)) continue;
         title.textContent = 'Trying another camera lens…';
         await switchTo(cam.deviceId);
         let best = 0;
@@ -208,23 +239,11 @@ export function calibrateScreen(app: App) {
   if (app.source === 'camera') {
     void listCameras().then((list) => {
       cameras = list;
-      camBtn.hidden = list.length < 2;
+      camBtn.hidden = false;
       // First time on this phone: try every rear lens and keep the one that shows most of the court.
       if (!hasRememberedCamera()) setTimeout(() => void scanCameras(), 1500);
     });
-    camBtn.addEventListener('click', async () => {
-      if (scanning || cameras.length < 2) return;
-      const i = cameras.findIndex((c) => c.deviceId === currentCameraId(app.stream));
-      camBtn.disabled = true;
-      try {
-        await switchTo(cameras[(i + 1) % cameras.length].deviceId);
-        // The user chose this lens: stop second-guessing it.
-        cameras.forEach((c) => scores.set(c.deviceId, scores.get(c.deviceId) ?? 0));
-      } catch {
-        hint.textContent = 'That camera could not be opened.';
-      }
-      camBtn.disabled = false;
-    });
+    camBtn.addEventListener('click', () => { if (!scanning) { fillPicker(); picker.hidden = !picker.hidden; } });
   } else {
     // Show a still from the start of the clip to find the court in.
     app.video.pause();
@@ -280,6 +299,7 @@ export function calibrateScreen(app: App) {
         startBtn,
       ),
       stage.el,
+      picker,
     ),
   );
   stage.fit();

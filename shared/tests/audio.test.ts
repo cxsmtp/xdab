@@ -132,12 +132,15 @@ describe('shuttle seen in the picture', () => {
       if (!sent && t >= 1.5) {
         sent = true;
         // the shuttle leaving the near player (lower in the picture) towards the far one
-        const points = Array.from({ length: 8 }, (_, k) => ({ x: 400 - k * 2, y: 330 - k * 12, t: 1.35 + k / 60 }));
-        session.onFlight({ id: 1, points, vx: -120, vy: -720, ended: false }, 800, 480);
+        const points = Array.from({ length: 16 }, (_, k) => ({ x: 400 - k * 2, y: 330 - k * 12, t: 1.35 + k / 60 }));
+        session.onFlight({ id: 1, points: points.slice(0, 8), vx: -120, vy: -720, ended: false }, 800, 480);
+        session.onFlight({ id: 1, points, vx: -120, vy: -720, ended: true }, 800, 480);
+        // a few sightings in a row are not a stroke
+        session.onFlight({ id: 2, points: points.slice(0, 5), vx: -120, vy: -720, ended: true }, 800, 480);
       }
     }
     expect(strokes.map((st) => [st.slot, st.source])).toEqual([['near1', 'shuttle']]);
-    expect(session.flightsSeen).toBe(1);
+    expect(session.flightsSeen).toBe(2);
   });
 
   it('tells a straight shot from a cross-court one by where the shuttle was last seen', () => {

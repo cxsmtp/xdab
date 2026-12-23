@@ -1,7 +1,7 @@
 import { driveOn, driveSent, sendToDrive } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
 import { zip } from '../zip';
-import { ALL_RULE_LABELS, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { ALL_RULE_LABELS, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
 import { cachedUser, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession } from '../storage';
 import type { App } from './app';
@@ -27,6 +27,55 @@ function heatmap(heat: number[]): HTMLCanvasElement {
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(0, 1.5); ctx.lineTo(c.width, 1.5); ctx.stroke();
   return c;
+}
+
+const COLS = ['left', 'centre', 'right'], ROWS = ['front', 'mid', 'rear'];
+/** Which third of the court a shot of this kind lands in, counted from the net. */
+const DEPTH: Record<string, number> = { 'net-shot': 0, drop: 0, 'serve-low': 0, smash: 1, drive: 1, block: 1, clear: 2, lift: 2, 'serve-high': 2 };
+
+/**
+ * Half a court in nine zones, shaded by how many strokes fell in each. `netAtTop` is the player's own half
+ * seen from behind them; otherwise it is the opponent's half, with the net at the bottom.
+ */
+function zoneMap(counts: number[], netAtTop: boolean, label: string): HTMLCanvasElement {
+  const W = 183, H = 201, cw = W / 3, ch = H / 3;
+  const c = h('canvas', { class: 'heat', width: W, height: H, role: 'img', 'aria-label': label });
+  const ctx = c.getContext('2d')!;
+  const max = Math.max(1, ...counts), total = counts.reduce((a, b) => a + b, 0);
+  ctx.fillStyle = '#12201b';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let r = 0; r < 3; r++) for (let col = 0; col < 3; col++) {
+    const v = counts[r * 3 + col];
+    // row 0 is nearest the net
+    const y = (netAtTop ? r : 2 - r) * ch, x = col * cw;
+    if (v) { ctx.fillStyle = `rgba(255, 96, 64, ${0.15 + 0.75 * (v / max)})`; ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2); }
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+    ctx.fillStyle = '#fff'; ctx.font = '700 17px system-ui, sans-serif';
+    ctx.fillText(String(v), x + cw / 2, y + ch / 2 - 7);
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText(total ? `${Math.round((100 * v) / total)}%` : '', x + cw / 2, y + ch / 2 + 12);
+  }
+  ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 4;
+  const ny = netAtTop ? 2 : H - 2;
+  ctx.beginPath(); ctx.moveTo(0, ny); ctx.lineTo(W, ny); ctx.stroke();
+  return c;
+}
+
+/** Where the player hit from (where the shuttle came to them) and where their shots went, in nine zones each. */
+function strokeMaps(log: NonNullable<SavedSession['log']>, slot: string) {
+  const got = new Array(9).fill(0), sent = new Array(9).fill(0);
+  const third = (v: number, size: number) => Math.min(2, Math.max(0, Math.floor((v / size) * 3)));
+  for (const s of log) {
+    if (s.p !== slot) continue;
+    // Seen from behind the player: mirror the court when they are on the far side.
+    const far = s.y < NET_Y;
+    const x = far ? COURT_W - s.x : s.x, depth = far ? NET_Y - s.y : s.y - NET_Y;
+    got[third(depth, NET_Y) * 3 + third(x, COURT_W)]++;
+    if (s.tx !== undefined && DEPTH[s.type] !== undefined) sent[DEPTH[s.type] * 3 + third(far ? COURT_W - s.tx : s.tx, COURT_W)]++;
+  }
+  const top = (xs: number[]) => { const m = Math.max(...xs), i = xs.indexOf(m), n = xs.reduce((a, b) => a + b, 0); return m ? `${ROWS[Math.floor(i / 3)]} ${COLS[i % 3]} (${m} of ${n})` : null; };
+  return { got, sent, gotTop: top(got), sentTop: top(sent), sentTotal: sent.reduce((a, b) => a + b, 0) };
 }
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -260,6 +309,23 @@ export function summaryScreen(app: App, input: SummaryInput) {
           ),
         );
       }),
+      ...(saved.log?.length ? usKeys.map((k, i) => {
+        const m = strokeMaps(saved.log!, `us${i + 1}`);
+        if (!m.gotTop) return null;
+        return h('section', { class: 'card' },
+          h('h2', {}, n > 1 ? `${name(k)}: court maps` : 'Court maps'),
+          h('div', { class: 'maps' },
+            h('figure', {}, zoneMap(m.got, true, 'Your half of the court in nine zones: how many strokes you played from each; the net is at the top'),
+              h('figcaption', {}, 'Where the shuttle came to you', h('br', {}), h('span', { class: 'hint' }, 'your half, net at the top'))),
+            h('figure', {}, zoneMap(m.sent, false, 'The opponent half in nine zones: how many of your shots went to each; the net is at the bottom'),
+              h('figcaption', {}, 'Where you hit it', h('br', {}), h('span', { class: 'hint' }, 'their half, net at the bottom'))),
+          ),
+          h('p', {}, `The opponent sent the shuttle most to your ${m.gotTop}.`),
+          h('p', {}, m.sentTop ? `You hit most to their ${m.sentTop}.` : 'Where your shots went is not known yet: the shuttle was not followed far enough after any stroke.'),
+          m.sentTop && m.sentTotal < m.got.reduce((a, b) => a + b, 0)
+            ? h('p', { class: 'hint' }, `The second map covers ${m.sentTotal} of your ${m.got.reduce((a, b) => a + b, 0)} strokes: only those whose shuttle was followed. Depth is taken from the kind of stroke (a drop lands at the front, a clear at the back).`) : null,
+        );
+      }) : []),
       h('section', { class: 'card' },
         h('h2', {}, 'Strokes'),
         types.length
