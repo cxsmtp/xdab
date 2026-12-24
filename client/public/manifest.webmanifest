@@ -1,0 +1,9 @@
+{
+  "name": "XDab: badminton coach",
+  "short_name": "XDab",
+  "start_url": ".",
+  "display": "fullscreen",
+  "background_color": "#f3f6f4",
+  "theme_color": "#f3f6f4",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
