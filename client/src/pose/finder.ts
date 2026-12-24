@@ -12,7 +12,7 @@ interface Track { box: Box; centre: Pt; misses: number; far: boolean }
  * Only the near player is coached, so nearly every reading goes to them. The far side is glanced at
  * on one frame in this many, just to know where the opponent stands (which tells whose shot a shuttle is).
  */
-const FAR_EVERY = 8;
+const FAR_EVERY = 5;
 
 const CORE = [L.lShoulder, L.rShoulder, L.lHip, L.rHip, L.lAnkle, L.rAnkle];
 
