@@ -1,6 +1,7 @@
 import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
 import { currentCameraId, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
+import { watchUpright } from '../upright';
 import { nextTurn, saveTurn } from '../frame';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
@@ -156,6 +157,7 @@ export function calibrateScreen(app: App) {
   let courtMs: number | null = null;
   /** The user picked a camera or zoom by hand: no more automatic lens changes. */
   let chosen = false;
+  let autoTurned = false;
   /** Zooming in by itself so the court fills the picture: tried once; undone if the court is then lost. */
   let autoZoom: { from: number; to: number; until: number; kept: boolean } | null = null;
   const fitZoom = (corners: { x: number; y: number }[]) => {
@@ -289,11 +291,21 @@ export function calibrateScreen(app: App) {
     if (manual) setCorners(DEFAULT_CORNERS.map((c) => ({ ...c })));
     else setAuto();
   };
+  let turnedByHand = false;
   turnBtn.addEventListener('click', () => {
+    turnedByHand = true;
     app.turn = nextTurn(app.turn);
     saveTurn(app.turn);
     reframe();
   });
+  // A phone on its side with rotation locked delivers a sideways picture: stand it up by itself.
+  const stopUpright = app.source === 'camera' ? watchUpright((turn) => {
+    if (left || turnedByHand || turn === app.turn) return;
+    app.turn = turn;
+    saveTurn(turn);
+    autoTurned = true;
+    reframe();
+  }) : () => {};
   let shape = `${app.video.videoWidth}x${app.video.videoHeight}`;
   const onResize = () => {
     const now = `${app.video.videoWidth}x${app.video.videoHeight}`;
@@ -301,7 +313,7 @@ export function calibrateScreen(app: App) {
   };
   app.video.addEventListener('resize', onResize);
 
-  const leave = () => { left = true; app.video.removeEventListener('resize', onResize); stage.dispose(); };
+  const leave = () => { left = true; stopUpright(); app.video.removeEventListener('resize', onResize); stage.dispose(); };
 
   warmEngine(app.setup).then(
     () => { engineReady = true; if (!left) refreshStart(); },
@@ -317,7 +329,7 @@ export function calibrateScreen(app: App) {
     // For working out problems on a particular phone afterwards.
     const z = zoomRange(app.stream), st = app.stream?.getVideoTracks()[0]?.getSettings();
     app.diag = {
-      courtMs, byHand: manual, autoZoom: autoZoom ? [autoZoom.from, autoZoom.to] : null, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
+      courtMs, byHand: manual, autoTurned, autoZoom: autoZoom ? [autoZoom.from, autoZoom.to] : null, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
       zoom: z ? [z.min, z.max, z.now] : null, quality: quality(), frameRate: st?.frameRate ?? null,
       fullscreen: !!document.fullscreenElement, screen: `${screen.width}x${screen.height}`, agent: navigator.userAgent.slice(0, 160),
     };

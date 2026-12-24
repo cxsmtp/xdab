@@ -3,7 +3,8 @@ import { courtHomography } from '@xdab/shared';
 import { describeStroke } from '@xdab/shared';
 import { listenToMic, listenToVideo, type HitListener } from '../audio/listener';
 import { AUTO_ACCEPT, findCourt } from '../courtFinder';
-import { currentFrame, turnedSize } from '../frame';
+import { currentFrame, saveTurn, turnedSize } from '../frame';
+import { LyingCheck } from '../upright';
 import { PoseEngine } from '../pose/engine';
 import { saveMap, startRecording, type Recording } from '../videoRecorder';
 import { watchShuttle } from '../shuttle/watcher';
@@ -334,7 +335,21 @@ export async function liveScreen(app: App) {
     let tracked: TrackedPose[] = [];
     try {
       eyes.frame(video, t);
-      tracked = relocating ? [] : tracker.update(engine.detect(currentFrame(video, app.turn), finder), t);
+      const raw = relocating ? [] : engine.detect(currentFrame(video, app.turn), finder);
+      tracked = relocating ? [] : tracker.update(raw, t);
+      // People lying along the picture mean it is sideways (a phone on its side with rotation locked): stand it up.
+      if (!relocating && uprightFixes < 2) for (const p of raw) {
+        const im = p.image;
+        if (!im || im.length < 25 || [11, 12, 23, 24].some((i) => (im[i].visibility ?? 1) < 0.5)) continue;
+        const extra = lying.add({ x: (im[11].x + im[12].x) / 2, y: (im[11].y + im[12].y) / 2 }, { x: (im[23].x + im[24].x) / 2, y: (im[23].y + im[24].y) / 2 }, turnedSize(video, app.turn).width / turnedSize(video, app.turn).height);
+        if (extra) {
+          uprightFixes++;
+          app.turn = ((app.turn + extra) % 360) as typeof app.turn;
+          saveTurn(app.turn);
+          refind('The picture was sideways: turned it upright and finding the court again…');
+          break;
+        }
+      }
     } catch (e) {
       notice.textContent = `Tracking error: ${(e as Error).message}`;
       return;
@@ -388,16 +403,23 @@ export async function liveScreen(app: App) {
 
   // The phone was turned mid-session: the picture has a new shape, so find the court again by itself.
   let relocating = false;
+  const lying = new LyingCheck();
+  let uprightFixes = 0;
   let shape = `${video.videoWidth}x${video.videoHeight}`;
   const onResize = () => {
     const now = `${video.videoWidth}x${video.videoHeight}`;
     if (now === shape || stopped) return;
     shape = now;
+    refind('Phone turned: finding the court again…');
+  };
+  /** The picture has a new shape or a new way up: everything that depends on it starts over from a fresh court. */
+  const refind = (why: string) => {
     stage.fit();
     eyes.setTurn(app.turn);
+    lying.reset();
     if (relocating) return;
     relocating = true;
-    notice.textContent = 'Phone turned: finding the court again…';
+    notice.textContent = why;
     let tries = 0;
     let last: ReturnType<typeof findCourt> = null;
     const look = () => {
@@ -446,7 +468,7 @@ export async function liveScreen(app: App) {
   let unsettled = 0;
   const lookAgain = () => {
     if (stopped) return;
-    recheck = window.setTimeout(lookAgain, unsettled > 0 ? 500 : 1500);
+    recheck = window.setTimeout(lookAgain, unsettled > 0 ? 500 : 3000);
     // A court the user placed by hand is theirs: it is not moved for them.
     if (relocating || video.paused || app.diag?.byHand) return;
     const d = findCourt(video, app.turn);
@@ -472,7 +494,7 @@ export async function liveScreen(app: App) {
     }
     lastLook = sure ? d : null;
   };
-  recheck = window.setTimeout(lookAgain, 1500);
+  recheck = window.setTimeout(lookAgain, 3000);
 
   /** A still of the court with every shuttle flight that counted drawn on it. */
   function shuttlePicture(): Promise<Blob> {
@@ -550,7 +572,7 @@ export async function liveScreen(app: App) {
       log: session.strokeLog(),
       info: {
         version: VERSION,
-        diag: { ...(app.diag ?? {}), corners: app.corners.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4)]), turn: app.turn, playerSize: sizeN ? +(sizeSum / sizeN).toFixed(3) : null, courtMoves, ...(ears?.detail ? { sound: ears.detail() } : {}) },
+        diag: { ...(app.diag ?? {}), uprightFixes, corners: app.corners.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4)]), turn: app.turn, playerSize: sizeN ? +(sizeSum / sizeN).toFixed(3) : null, courtMoves, ...(ears?.detail ? { sound: ears.detail() } : {}) },
         fps: Math.round((allFrames * 10000) / Math.max(1, performance.now() - began)) / 10,
         video: `${video.videoWidth}x${video.videoHeight}`,
         mic: ears?.active ? 'on' : `off: ${ears?.error ?? 'not started'}`,
