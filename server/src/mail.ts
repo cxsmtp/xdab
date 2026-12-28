@@ -18,10 +18,10 @@ export async function sendCode(email: string, code: string): Promise<void> {
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       to: [email],
-      displayName: 'XDab',
-      subject: `${code} is your XDab sign-in code`,
-      text: `Your XDab sign-in code is ${code}\n\nIt is valid for 10 minutes. If you did not ask for it, you can ignore this email.`,
-      html: `<p>Your XDab sign-in code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It is valid for 10 minutes. If you did not ask for it, you can ignore this email.</p>`,
+      displayName: 'X1 Badminton',
+      subject: `${code} is your X1 Badminton sign-in code`,
+      text: `Your X1 Badminton sign-in code is ${code}\n\nIt is valid for 10 minutes. If you did not ask for it, you can ignore this email.`,
+      html: `<p>Your X1 Badminton sign-in code is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It is valid for 10 minutes. If you did not ask for it, you can ignore this email.</p>`,
     }),
     signal: AbortSignal.timeout(15000),
   });

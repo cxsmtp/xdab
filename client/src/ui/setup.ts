@@ -151,7 +151,7 @@ export function setupScreen(app: App) {
   app.root.replaceChildren(
     h('main', { class: 'page' },
       h('header', { class: 'brand row' },
-        h('div', { class: 'grow' }, h('h1', {}, 'XDab'), h('p', {}, 'Badminton stroke and movement coach')),
+        h('div', { class: 'grow' }, h('h1', {}, 'X1 Badminton'), h('p', {}, 'Badminton stroke and movement coach')),
         (user?.isCoach || user?.isAdmin || user?.isManager) && h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : user.isManager ? 'Academy' : 'My players'),
         h('button', { type: 'button', onclick: () => app.go('account') }, user ? user.name || 'Profile' : 'Sign in'),
       ),

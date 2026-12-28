@@ -68,7 +68,7 @@ function signIn(app: App) {
         askCode(address, r.data.devCode);
       },
     },
-      h('p', {}, 'XDab needs your email before you start. Every session is kept under your profile, on any device, and you can share it with your coach. New here? The same step creates your profile.'),
+      h('p', {}, 'X1 Badminton needs your email before you start. Every session is kept under your profile, on any device, and you can share it with your coach. New here? The same step creates your profile.'),
       email, error,
       h('div', { class: 'actions' }, send),
     ),

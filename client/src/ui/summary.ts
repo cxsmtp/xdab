@@ -260,7 +260,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
   }
 
   const serverNote = h('p', { class: 'hint', role: 'status' });
-  const retryBtn = h('button', { type: 'button', hidden: true }, 'Send video to XDab again');
+  const retryBtn = h('button', { type: 'button', hidden: true }, 'Send video to X1 Badminton again');
   const serverBtn = h('button', { type: 'button', hidden: true, onclick: async () => {
     serverBtn.disabled = true;
     const blob = await fetchVideo(saved.id);
@@ -274,17 +274,17 @@ export function summaryScreen(app: App, input: SummaryInput) {
   const keepOnServer = async (video: Blob, triesLeft: number): Promise<void> => {
     retryBtn.hidden = true;
     if (!getToken() || !serverKeepsVideo()) return;
-    if (videoStored(saved.id)) return void (serverNote.textContent = 'Video saved to XDab.');
+    if (videoStored(saved.id)) return void (serverNote.textContent = 'Video saved to X1 Badminton.');
     // The session's data has to arrive first; it is sent in the background.
     if (!loadSessions().find((s) => s.id === saved.id)?.synced) {
       if (triesLeft > 0) return void setTimeout(() => void keepOnServer(video, triesLeft - 1), 3000);
-      serverNote.textContent = 'Video not sent yet: the session has not reached XDab.';
+      serverNote.textContent = 'Video not sent yet: the session has not reached X1 Badminton.';
       retryBtn.hidden = false;
       return;
     }
-    serverNote.textContent = 'Sending video to XDab…';
-    const r = await uploadVideo(saved.id, video, (share) => (serverNote.textContent = `Sending video to XDab… ${Math.round(share * 100)}%`));
-    serverNote.textContent = r.ok ? 'Video saved to XDab.' : `Video not sent yet: ${r.error}`;
+    serverNote.textContent = 'Sending video to X1 Badminton…';
+    const r = await uploadVideo(saved.id, video, (share) => (serverNote.textContent = `Sending video to X1 Badminton… ${Math.round(share * 100)}%`));
+    serverNote.textContent = r.ok ? 'Video saved to X1 Badminton.' : `Video not sent yet: ${r.error}`;
     retryBtn.hidden = r.ok;
   };
   // The video is still being written for a moment after the session ends, so look a few times.
@@ -328,7 +328,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
       // The session's data has to reach the server first; it is sent in the background.
       if (!loadSessions().find((x) => x.id === saved.id)?.synced) {
         if (triesLeft > 0) return void setTimeout(() => void send(triesLeft - 1), 3000);
-        driveNote.textContent = 'Not sent to Google Drive yet: the session has not reached XDab.';
+        driveNote.textContent = 'Not sent to Google Drive yet: the session has not reached X1 Badminton.';
         driveBtn.hidden = false;
         return;
       }
