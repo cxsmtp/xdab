@@ -143,6 +143,9 @@ export const CFG = {
      */
     missedHitGap: 0.6,
     missedHitRatio: 2,
+    /** An unexplained clear hit this long (s) after our stroke, and no later than `replyWithin`, is the opponent's reply. */
+    replyAfter: 0.4,
+    replyWithin: 2.5,
     /** The same side hitting again after this long (s) fits shuttles being fed to it. */
     feedGap: 0.9,
     /** Hits this many dB above / below the player's usual level count as hard / soft. */

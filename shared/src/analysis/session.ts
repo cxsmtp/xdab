@@ -51,6 +51,8 @@ export interface SessionSummary {
    * hits with a racket), one stroke repeated, or rallies. `focus` is the repeated stroke.
    */
   drill?: { kind: 'feeding' | 'single-stroke' | 'rally'; focus?: StrokeType };
+  /** Moments (session seconds) the opponent's reply was heard though their swing was not seen. */
+  repliesHeard?: number[];
 }
 
 interface Pending {
@@ -87,6 +89,9 @@ export class Session {
   private levels: Record<Side, number[]> = { near: [], far: [] };
   /** Hits heard that no tracked player could be matched to. */
   unmatchedHits = 0;
+  /** When the opponent's reply was heard without their swing being seen (session seconds). */
+  readonly replies: number[] = [];
+  private replyFor = -1;
   /** Shuttle flights followed so far. */
   /** Each player's place on the court over time: t (s from start), x, y (m), repeated. */
   readonly moveLog: Record<string, number[]> = {};
@@ -277,6 +282,7 @@ export class Session {
       this.unmatchedHits++;
       // Play is clearly still going on even though nobody could be matched to this hit.
       if (this.rally) this.lastStrokeT = Math.max(this.lastStrokeT, hit.t);
+      this.replyHeard(hit.t);
       return;
     }
     const side = pick.an.side;
@@ -290,6 +296,28 @@ export class Session {
     if (raw) {
       const ev = this.accept(pick.slot, raw, 'heard', loud === undefined ? undefined : Math.round(loud));
       if (seen && ev) { ev.shuttle = true; seen.stroke = ev; }
+    }
+  }
+
+  /**
+   * A clear hit that nobody's swing explains, a moment after our own stroke in a live rally, is the
+   * opponent's reply: they are read too rarely for their swing to show, but the sides take turns.
+   * The kind of stroke stays unknown, but the moment is exact, and that is what our player's
+   * reaction and split step are timed against. Only the first such hit after each of our strokes counts.
+   */
+  private replyHeard(t: number) {
+    const c = CFG.audio;
+    const last = this.strokes[this.strokes.length - 1];
+    if (!this.rally || !last || last.team !== 'us') return;
+    const gap = t - last.t;
+    if (gap < c.replyAfter || gap > c.replyWithin || this.replyFor === last.id) return;
+    this.replyFor = last.id;
+    this.replies.push(Math.round(t * 100) / 100);
+    this.rally.shots++;
+    this.rally.themShots++;
+    this.rally.end = t;
+    for (const [slot, an] of this.analyzers) {
+      if (this.teamOf(slot) === 'us') this.pending.push({ due: t + CFG.movement.reactWindow, run: () => this.checkResponse(slot, an, t) });
     }
   }
 
@@ -670,6 +698,7 @@ export class Session {
         return [k, seen ? { ...st, handSeen: seen } : st];
       })),
       rallies: this.rallies,
+      ...(this.replies.length ? { repliesHeard: this.replies } : {}),
     };
   }
 }

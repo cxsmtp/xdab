@@ -391,6 +391,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
             h('dl', {},
               h('dt', {}, 'Distance covered'), h('dd', {}, `${Math.round(st.distance)} m`),
               h('dt', {}, 'Average reaction to opponent hit'), h('dd', {}, rt === null ? 'not measured' : `${rt.toFixed(2)} s (${st.reactions.length} measured)`),
+              sm.repliesHeard?.length ? h('dt', {}, 'Opponent replies heard, swing not seen') : null, sm.repliesHeard?.length ? h('dd', {}, `${sm.repliesHeard.length}`) : null,
               h('dt', {}, 'Court coverage'), h('dd', { class: 'hint' }, 'Your half, net at the top (red line)'),
             ),
           ),
