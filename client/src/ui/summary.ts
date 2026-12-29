@@ -425,7 +425,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
                 h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), h('td', { class: 'num' }, sm.strokeTotal.us), h('td', {}), h('td', {}), h('td', { class: 'num' }, sm.strokeTotal.them)),
               ),
             )
-          : h('p', { class: 'hint' }, 'No strokes were detected.'),
+          : h('p', { class: 'hint' }, saved.setup.footwork ? 'Footwork session: strokes were not counted.' : 'No strokes were detected.'),
         log.length
           ? h('details', {},
               h('summary', {}, `Stroke by stroke (${log.length})`),

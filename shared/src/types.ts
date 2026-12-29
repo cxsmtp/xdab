@@ -102,6 +102,8 @@ export interface RallySummary {
 
 export interface SessionSetup {
   mode: Mode;
+  /** Footwork or shadow practice with no shuttle being hit: movement is followed, strokes are not counted. */
+  footwork?: boolean;
   format: Format;
   usNames: string[];
   themNames: string[];

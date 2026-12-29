@@ -89,6 +89,8 @@ export class Session {
   private levels: Record<Side, number[]> = { near: [], far: [] };
   /** Hits heard that no tracked player could be matched to. */
   unmatchedHits = 0;
+  /** Off during footwork-only practice and breaks. */
+  countStrokes = true;
   /** When the opponent's reply was heard without their swing being seen (session seconds). */
   readonly replies: number[] = [];
   private replyFor = -1;
@@ -221,6 +223,8 @@ export class Session {
   }
 
   private accept(slot: SlotId, raw: RawStroke, source: 'heard' | 'seen' | 'shuttle', loud?: number): StrokeEvent | null {
+    // Footwork practice: arms swing and other courts' hits are heard, but no shuttle is being played here.
+    if (!this.countStrokes) return null;
     const team = this.teamOf(slot);
     const ev: StrokeEvent = {
       id: this.nextId++, slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,

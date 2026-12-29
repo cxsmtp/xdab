@@ -68,6 +68,7 @@ export async function liveScreen(app: App) {
     finder.everyone = !!setup.coachView;
   };
   useCourt();
+  session.countStrokes = !setup.footwork;
   const board = setup.mode === 'match' ? new Scoreboard(setup.format) : null;
   // Fixed from the start so voice notes recorded during play attach to this session.
   const sessionId = crypto.randomUUID();
@@ -237,6 +238,7 @@ export async function liveScreen(app: App) {
         const value = g.values.filter((x) => on.has(x)).join(' + ') || 'Any';
         current[g.kind] = value;
         marks.push({ t: session.elapsed, kind: g.kind, value });
+        if (g.kind === 'activity') session.countStrokes = value !== 'Footwork only' && value !== 'Break';
         [...row.querySelectorAll('button')].forEach((x) => x.classList.toggle('on', on.has(x.textContent ?? '')));
         tagNow.textContent = ['activity', 'people', 'stroke', 'direction'].map((k) => current[k]).filter(Boolean).join(' · ');
       } }, v);
