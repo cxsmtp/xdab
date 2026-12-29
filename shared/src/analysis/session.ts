@@ -53,6 +53,8 @@ export interface SessionSummary {
   drill?: { kind: 'feeding' | 'single-stroke' | 'rally'; focus?: StrokeType };
   /** Moments (session seconds) the opponent's reply was heard though their swing was not seen. */
   repliesHeard?: number[];
+  /** Every swing of ours: [time, hand speed m/s, seconds to the nearest heard hit or null, shuttle seen leaving 1/0]. */
+  swings?: [number, number, number | null, number][];
 }
 
 interface Pending {
@@ -91,6 +93,8 @@ export class Session {
   unmatchedHits = 0;
   /** Off during footwork-only practice and breaks. */
   countStrokes = true;
+  /** Every swing of ours: [time, hand speed m/s, seconds to the nearest heard hit or null, shuttle seen leaving 1/0]. */
+  readonly swingLog: [number, number, number | null, number][] = [];
   /** When the opponent's reply was heard without their swing being seen (session seconds). */
   readonly replies: number[] = [];
   private replyFor = -1;
@@ -203,6 +207,16 @@ export class Session {
       // A swing that was seen. With no hits being heard it stands on its own. While hits are being
       // heard, a swing that goes with a heard hit is left to that hit; one with no sound at all
       // still counts if it was clearly a full swing, because a noisy hall can drown a hit out.
+      if (raw && this.teamOf(p.slot) === 'us') {
+        // What else agreed with this swing: a hit heard at the same moment, a shuttle seen leaving.
+        const sw = raw;
+        this.pending.push({ due: sw.t + 0.6, run: () => {
+          const dts = this.heard.map((ht) => ht - sw.t).sort((a, b) => Math.abs(a) - Math.abs(b));
+          const flew = this.flights.some((f) => f.out && f.team === 'us' && Math.abs(f.hitT - sw.t) <= 0.4);
+          this.swingLog.push([Math.round(sw.t * 100) / 100, Math.round(sw.peakSpeed * 10) / 10, dts.length && Math.abs(dts[0]) <= 1 ? Math.round(dts[0] * 100) / 100 : null, flew ? 1 : 0]);
+          if (this.swingLog.length > 3000) this.swingLog.shift();
+        } });
+      }
       if (raw && this.possible(raw.t, this.teamOf(p.slot))) {
         const c = CFG.stroke;
         const heardIt = this.heard.some((ht) => Math.abs(ht - raw.t) <= c.sameAsHit);
@@ -703,6 +717,7 @@ export class Session {
       })),
       rallies: this.rallies,
       ...(this.replies.length ? { repliesHeard: this.replies } : {}),
+      ...(this.swingLog.length ? { swings: this.swingLog } : {}),
     };
   }
 }
