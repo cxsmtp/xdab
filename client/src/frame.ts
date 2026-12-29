@@ -39,3 +39,29 @@ export function currentFrame(video: HTMLVideoElement, turn: Turn): Frame {
   ctx.restore();
   return { src: canvas, width, height };
 }
+
+/**
+ * A camera picture only needs turning when the phone itself lies turned while the page has not
+ * followed it (rotation locked). Then the controls are sideways for whoever looks at the phone too,
+ * so the whole screen is laid the other way: the picture fills the glass again and the buttons read upright.
+ */
+export function layScreen(el: HTMLElement, turn: Turn): void {
+  const rot = (360 - turn) % 360;
+  const s = el.style;
+  for (const k of ['top', 'left', 'right', 'bottom', 'width', 'height', 'transform', 'transformOrigin'] as const) s[k] = '';
+  if (rot === 0) return;
+  if (rot === 180) { s.transform = 'rotate(180deg)'; return; }
+  s.right = 'auto'; s.bottom = 'auto';
+  s.width = '100dvh'; s.height = '100dvw';
+  s.transformOrigin = '0 0';
+  if (rot === 90) { s.top = '0'; s.left = '100%'; s.transform = 'rotate(90deg)'; }
+  else { s.top = '100%'; s.left = '0'; s.transform = 'rotate(-90deg)'; }
+}
+
+/** Where a touch falls inside an element (shares of its own width and height) when the screen is laid as above. */
+export function touchShare(el: HTMLElement, clientX: number, clientY: number, turn: Turn): { x: number; y: number } {
+  const r = el.getBoundingClientRect();
+  const u = (clientX - r.left) / r.width, v = (clientY - r.top) / r.height;
+  const rot = (360 - turn) % 360;
+  return rot === 90 ? { x: v, y: 1 - u } : rot === 270 ? { x: 1 - v, y: u } : rot === 180 ? { x: 1 - u, y: 1 - v } : { x: u, y: v };
+}

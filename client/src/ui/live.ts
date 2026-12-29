@@ -3,7 +3,7 @@ import { courtHomography } from '@xdab/shared';
 import { describeStroke } from '@xdab/shared';
 import { listenToMic, listenToVideo, type HitListener } from '../audio/listener';
 import { AUTO_ACCEPT, findCourt } from '../courtFinder';
-import { currentFrame, saveTurn, turnedSize } from '../frame';
+import { currentFrame, layScreen, saveTurn, turnedSize } from '../frame';
 import { LyingCheck } from '../upright';
 import { PoseEngine } from '../pose/engine';
 import { saveMap, startRecording, type Recording } from '../videoRecorder';
@@ -74,6 +74,7 @@ export async function liveScreen(app: App) {
   let videoBegan = 0;
 
   const stage = createStage(video, () => app.turn);
+  const root = h('div', { class: 'screen live' });
   const canvas = h('canvas', { class: 'overlay' });
   stage.frame.append(canvas);
   const ctx = canvas.getContext('2d')!;
@@ -414,6 +415,7 @@ export async function liveScreen(app: App) {
   };
   /** The picture has a new shape or a new way up: everything that depends on it starts over from a fresh court. */
   const refind = (why: string) => {
+    if (app.source === 'camera') layScreen(root, app.turn);
     stage.fit();
     eyes.setTurn(app.turn);
     lying.reset();
@@ -598,8 +600,7 @@ export async function liveScreen(app: App) {
   }
   video.addEventListener('ended', finish);
 
-  app.root.replaceChildren(
-    h('div', { class: 'screen live' },
+  root.append(
       stage.el,
       h('div', { class: 'hud top' }, scoreEl, micEl, fpsEl, peopleEl, tagNow),
       tagPanel,
@@ -618,8 +619,9 @@ export async function liveScreen(app: App) {
         noteBtn,
         h('button', { type: 'button', class: 'danger', onclick: finish }, 'End'),
       ),
-    ),
   );
+  app.root.replaceChildren(root);
+  if (app.source === 'camera') layScreen(root, app.turn);
   stage.fit();
   renderScore();
   if (app.source === 'file') { video.currentTime = 0; await video.play().catch(() => {}); }

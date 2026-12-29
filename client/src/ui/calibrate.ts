@@ -2,7 +2,7 @@ import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
 import { currentCameraId, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { watchUpright } from '../upright';
-import { nextTurn, saveTurn } from '../frame';
+import { layScreen, nextTurn, saveTurn, touchShare } from '../frame';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
 import { projectLines } from './court';
@@ -19,6 +19,9 @@ const SVG = 'http://www.w3.org/2000/svg';
  */
 export function calibrateScreen(app: App) {
   const stage = createStage(app.video, () => app.turn);
+  const root = h('div', { class: 'screen calib' });
+  /** A live camera that needs turning means the phone itself lies turned: lay the controls the same way. */
+  const laid = () => (app.source === 'camera' ? app.turn : 0);
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 1 1');
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -99,8 +102,8 @@ export function calibrateScreen(app: App) {
     });
     el.addEventListener('pointermove', (e) => {
       if (!el.hasPointerCapture(e.pointerId)) return;
-      const r = stage.frame.getBoundingClientRect();
-      moveTo((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      const at = touchShare(stage.frame, e.clientX, e.clientY, laid());
+      moveTo(at.x, at.y);
     });
     el.addEventListener('keydown', (e) => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -286,6 +289,7 @@ export function calibrateScreen(app: App) {
 
   /** The picture changed shape (phone turned, or turned by hand): the old outline no longer applies. */
   const reframe = () => {
+    layScreen(root, laid());
     stage.fit();
     scores.clear();
     if (manual) setCorners(DEFAULT_CORNERS.map((c) => ({ ...c })));
@@ -337,8 +341,7 @@ export function calibrateScreen(app: App) {
     app.go('live');
   });
 
-  app.root.replaceChildren(
-    h('div', { class: 'screen calib' },
+  root.append(
       h('div', { class: 'bar' },
         h('button', { type: 'button', onclick: () => { leave(); app.releaseMedia(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); app.go('setup'); } }, 'Back'),
         h('div', { class: 'bar-text', 'aria-live': 'polite' }, title, hint),
@@ -349,8 +352,9 @@ export function calibrateScreen(app: App) {
       ),
       stage.el,
       picker,
-    ),
   );
+  app.root.replaceChildren(root);
+  layScreen(root, laid());
   stage.fit();
   setCorners(app.corners);
   showOverlay(false);
