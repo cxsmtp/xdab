@@ -239,6 +239,8 @@ export async function liveScreen(app: App) {
         current[g.kind] = value;
         marks.push({ t: session.elapsed, kind: g.kind, value });
         if (g.kind === 'activity') session.countStrokes = value !== 'Footwork only' && value !== 'Break';
+        if (g.kind === 'activity' && value !== 'Any') session.playTagged = session.countStrokes;
+        if (g.kind === 'activity') session.footworkTagged = value === 'Footwork only' && session.strokes.length === 0;
         [...row.querySelectorAll('button')].forEach((x) => x.classList.toggle('on', on.has(x.textContent ?? '')));
         tagNow.textContent = ['activity', 'people', 'stroke', 'direction'].map((k) => current[k]).filter(Boolean).join(' · ');
       } }, v);
@@ -251,7 +253,7 @@ export async function liveScreen(app: App) {
 
   // Zoom can be changed while recording; the court is found again by itself a moment later.
   const zr = app.source === 'camera' ? zoomRange(app.stream) : null;
-  const zoomSteps = zr ? [...new Set([zr.min, 1, 1.5, 2, 3].filter((z) => z >= zr.min && z <= zr.max))].sort((a, b) => a - b) : [];
+  const zoomSteps = zr ? [...new Set([zr.min, 1, 1.5, 2, 3, 5, zr.max].filter((z) => z >= zr.min && z <= zr.max))].sort((a, b) => a - b) : [];
   const zoomBtn = zoomSteps.length > 1 ? h('button', { type: 'button', onclick: () => {
     const now = zoomRange(app.stream)?.now ?? zoomSteps[0];
     const next = zoomSteps.find((z) => z > now + 0.01) ?? zoomSteps[0];

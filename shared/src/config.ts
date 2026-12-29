@@ -169,6 +169,16 @@ export const CFG = {
     midDepth: 4.5,
     jumpRise: 0.2,
   },
+  /** Telling shuttle play from practice without a shuttle (see Session.playVerdict). */
+  play: {
+    /** A hit this close (s) to a swing's peak goes with it. */
+    together: 0.15,
+    /** Fewer swings than this say nothing either way. */
+    minSwings: 8,
+    /** Swings-with-a-hit this many standard deviations above chance: a shuttle is being hit. At or below `noneZ`: it is not. */
+    playZ: 1.5,
+    noneZ: 0.5,
+  },
   rally: {
     /** Seconds without any stroke before the rally is considered over. */
     gap: 4.0,

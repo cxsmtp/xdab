@@ -1,6 +1,7 @@
 import { reactionDepth, reactionDir, reactions } from './reaction';
 import { CFG } from '../config';
 import { applyH, COURT_L, COURT_W, dist, NET_Y, type Homography } from '../geometry';
+import { findReaches, summariseFootwork, type FootworkSummary, type Reach, type TrackPoint } from './footwork';
 import type { StrokeLogEntry } from '../saved';
 import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEvent, StrokeType, Team, TrackedPose } from '../types';
 import type { Hit } from '../audio/hits';
@@ -55,6 +56,10 @@ export interface SessionSummary {
   repliesHeard?: number[];
   /** Every swing of ours: [time, hand speed m/s, seconds to the nearest heard hit or null, shuttle seen leaving 1/0]. */
   swings?: [number, number, number | null, number][];
+  /** Whether a shuttle was being hit at all, judged from how often our swings had a hit sound with them. */
+  play?: { verdict: 'shuttle' | 'none' | 'unsure'; swings: number; withHit: number; chance: number; auto: 'shuttle' | 'none' | 'unsure' };
+  /** Trips away from base and back, per player of ours (see footwork.ts). */
+  footwork?: Record<string, FootworkSummary & { list: Reach[] }>;
 }
 
 interface Pending {
@@ -93,6 +98,12 @@ export class Session {
   unmatchedHits = 0;
   /** Off during footwork-only practice and breaks. */
   countStrokes = true;
+  /** Set when the person recording said what is going on (a rally, feeding...): then nothing is second-guessed. */
+  playTagged = false;
+  /** Set when the whole session so far was tagged as footwork with no shuttle. */
+  footworkTagged = false;
+  private heardTotal = 0;
+  private tracks: Record<string, TrackPoint[]> = {};
   /** Every swing of ours: [time, hand speed m/s, seconds to the nearest heard hit or null, shuttle seen leaving 1/0]. */
   readonly swingLog: [number, number, number | null, number][] = [];
   /** When the opponent's reply was heard without their swing being seen (session seconds). */
@@ -195,6 +206,14 @@ export class Session {
       const raw = an.push(t, p, this.rallyLive);
       const cur = an.lastSample!;
       const st = this.statsFor(this.keyOf(p.slot));
+      if (this.teamOf(p.slot) === 'us' && Number.isFinite(cur.court.x)) {
+        const tr = (this.tracks[this.keyOf(p.slot)] ??= []);
+        if (tr.length < 30000 && (!tr.length || cur.t - tr[tr.length - 1].t >= 0.08)) {
+          const own0 = this.toOwnHalf(an.side, cur.court);
+          const k = kneeAngles(cur);
+          tr.push({ t: cur.t - (this.startT ?? cur.t), x: own0.x, y: own0.y - NET_Y, knee: Math.min(k.l, k.r) || 0 });
+        }
+      }
       if (prev && an.samples.length > 1) {
         const d = dist(prev.court, cur.court);
         if (d / (cur.t - prev.t) < CFG.movement.maxSpeed) st.distance += d;
@@ -262,6 +281,7 @@ export class Session {
    * fastest at that instant, given that the two sides must take turns.
    */
   onHit(hit: Hit) {
+    this.heardTotal++;
     this.heard.push(hit.t);
     if (this.heard.length > 40) this.heard.shift();
     // Only a clear click shows the mic can hear play; faint ones may be anything.
@@ -506,6 +526,30 @@ export class Session {
    * come almost together, and one pair cannot hit twice in quick succession.
    * A swing that breaks this is a practice swing, a feint or a tracking glitch.
    */
+  /**
+   * Was a shuttle being hit at all? In a hall, other courts' hits are heard all the time, so a swing
+   * with a hit sound proves little by itself. But when our player really hits, nearly every swing has
+   * a sound with it; in shadow or resistance-band work a swing meets a sound only as often as chance
+   * allows. So: compare how many swings had a hit (or a shuttle seen leaving) with how many chance
+   * alone would give at this hall's rate of hits. What was chosen at set-up or tagged always decides.
+   */
+  private playVerdict(): NonNullable<SessionSummary['play']> {
+    const c = CFG.play;
+    const dur = this.startT === null ? 0 : this.lastT - this.startT;
+    const n = this.swingLog.length;
+    const k = this.swingLog.filter((w) => w[3] === 1 || (w[2] !== null && Math.abs(w[2]) <= c.together)).length;
+    const chance = dur > 0 ? 1 - Math.exp((-this.heardTotal / dur) * 2 * c.together) : 0;
+    const z = n ? (k - n * chance) / Math.sqrt(Math.max(1e-6, n * chance * (1 - chance))) : 0;
+    // What the numbers alone would say. Measured on real clips it separated band work from play when
+    // read frame by frame, but not on the phone's own path, so for now it is only recorded with the
+    // session (to learn from tagged sessions) and decides nothing.
+    const auto = this.heardTotal < 5 || n < c.minSwings ? 'unsure' : z >= c.playZ ? 'shuttle' : z <= c.noneZ ? 'none' : 'unsure';
+    const base = { swings: n, withHit: k, chance: Math.round(chance * 100) / 100, auto } as const;
+    if (this.setup.footwork || this.footworkTagged) return { verdict: 'none', ...base };
+    if (this.playTagged) return { verdict: 'shuttle', ...base };
+    return { verdict: 'unsure', ...base };
+  }
+
   /** The side that has hit the last few strokes in a row, if any: shuttles are being fed to it. */
   private fedSide(): Team | null {
     const last = this.strokes.slice(-3);
@@ -718,6 +762,11 @@ export class Session {
       rallies: this.rallies,
       ...(this.replies.length ? { repliesHeard: this.replies } : {}),
       ...(this.swingLog.length ? { swings: this.swingLog } : {}),
+      play: this.playVerdict(),
+      footwork: Object.fromEntries(Object.entries(this.tracks).map(([k, tr]) => {
+        const reaches = findReaches(tr);
+        return [k, { ...summariseFootwork(reaches), list: reaches.slice(0, 600) }];
+      }).filter(([, f]) => (f as { reaches: number }).reaches > 0)),
     };
   }
 }

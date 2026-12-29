@@ -44,7 +44,7 @@ export function calibrateScreen(app: App) {
     const camRow = h('div', { class: 'seg' }, cameras.map((c) =>
       h('button', { type: 'button', class: c.deviceId === now ? 'on' : '', onclick: () => void pick(() => switchTo(c.deviceId)) }, c.label)));
     const z = zoomRange(app.stream);
-    const steps = z ? [...new Set([z.min, 1, 2, 3, 5].filter((v) => v >= z.min && v <= z.max))] : [];
+    const steps = z ? [...new Set([z.min, 1, 2, 3, 5, 10, z.max].filter((v) => v >= z.min && v <= z.max))].sort((a, b) => a - b) : [];
     const zoomRow = h('div', { class: 'seg' }, steps.map((v) =>
       h('button', { type: 'button', class: Math.abs(v - z!.now) < 0.05 ? 'on' : '', onclick: () => void pick(() => setZoom(app.stream, v)) }, v === z!.min && v < 1 ? `Wide ${v}x` : `${v}x`)));
     const q = quality();
@@ -53,8 +53,8 @@ export function calibrateScreen(app: App) {
         v === 'fast' ? 'Fast (more frames, best for the shuttle)' : 'Sharp (full HD, fewer frames)')));
     const size = app.stream?.getVideoTracks()[0]?.getSettings();
     picker.replaceChildren(
-      h('div', { class: 'tag-title' }, `Cameras this phone lets the app use: ${cameras.length}`), camRow,
-      h('div', { class: 'tag-title' }, steps.length > 1 ? 'Zoom of this camera' : 'This camera has no zoom the app can set'), zoomRow,
+      h('div', { class: 'tag-title' }, `Cameras this phone lets a web page use: ${cameras.length}. Android decides this list; lenses not listed are reached through zoom.`), camRow,
+      h('div', { class: 'tag-title' }, steps.length > 1 ? 'Zoom of this camera (the phone switches to its tele lens by itself as you zoom in)' : 'This camera has no zoom the app can set'), zoomRow,
       h('div', { class: 'tag-title' }, `Picture${size?.width ? ` (now ${size.width}x${size.height}${size.frameRate ? `, ${Math.round(size.frameRate)} frames a second` : ''})` : ''}`), qRow,
       h('button', { type: 'button', class: 'primary', onclick: () => (picker.hidden = true) }, 'Done'),
     );

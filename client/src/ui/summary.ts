@@ -1,6 +1,6 @@
 import { driveOn, driveSent, sendToDrive, sessionZip } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
-import { ALL_RULE_LABELS, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, reactionDepth, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
+import { ALL_RULE_LABELS, FOOTWORK, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, reactionDepth, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
 import { cachedUser, syncAll, overlapping, getRemote, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession, saveSession } from '../storage';
 import type { App } from './app';
@@ -112,7 +112,9 @@ export function summaryScreen(app: App, input: SummaryInput) {
   };
 
   const allRows: (TechniqueRow & { who: string })[] = usKeys.flatMap((k) => (sm.technique[k] ?? []).map((r) => ({ ...r, who: name(k) })));
-  const judged = allRows.filter((r) => r.total >= 3);
+  // No shuttle was being hit (footwork or band work): what was counted as strokes is not shown as strokes.
+  const noShuttle = sm.play?.verdict === 'none';
+  const judged = noShuttle ? [] : allRows.filter((r) => r.total >= 3);
   const fixes = judged.filter((r) => r.pass / r.total < 0.7).sort((a, b) => (b.total - b.pass) - (a.total - a.pass)).slice(0, 3);
   const strengths = judged.filter((r) => r.pass / r.total >= 0.8).sort((a, b) => b.pass - a.pass).slice(0, 3);
   const tag = (r: { who: string }) => (n > 1 ? `${r.who}: ` : '');
@@ -122,6 +124,33 @@ export function summaryScreen(app: App, input: SummaryInput) {
         .map((g) => `${g.us}-${g.them}`).join(', ')
     : null;
 
+  const CORNER: Record<string, string> = { 'front-left': 'Front left', 'front-right': 'Front right', 'mid-left': 'Left side', 'mid-right': 'Right side', 'rear-left': 'Rear left', 'rear-right': 'Rear right', front: 'Straight to the net', rear: 'Straight back' };
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  /** Trips away from base and back: how many to each corner, how quick out and back, how deep the knees went. */
+  const footworkBlock = (key: string) => {
+    const f = sm.footwork?.[key];
+    if (!f || !f.reaches) return null;
+    const rows = Object.entries(f.corners).sort((a, b) => b[1]!.n - a[1]!.n);
+    return h('div', {},
+      h('h3', {}, 'Footwork'),
+      h('p', { class: 'hint' }, `${f.reaches} trips away from base. Back at base within ${FOOTWORK.backWithin} s after ${pct(f.recovered)} of them${f.lunged === null ? '' : `; a real lunge on ${pct(f.lunged)} of the trips to the net`}.`),
+      h('table', { class: 'strokes' },
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'To'), h('th', { scope: 'col', class: 'num' }, 'Trips'), h('th', { scope: 'col', class: 'num' }, 'Out (s)'), h('th', { scope: 'col', class: 'num' }, 'Back (s)'), h('th', { scope: 'col', class: 'num' }, 'Knee bend'))),
+        h('tbody', {}, rows.map(([c, v]) => h('tr', {}, h('th', { scope: 'row' }, CORNER[c] ?? c), h('td', { class: 'num' }, v!.n), h('td', { class: 'num' }, v!.out.toFixed(1)), h('td', { class: 'num' }, v!.back === null ? '–' : v!.back.toFixed(1)), h('td', { class: 'num' }, v!.knee ? `${v!.knee}°` : '–')))),
+      ),
+      h('p', { class: 'hint' }, 'Left and right are as seen from behind the player. Knee bend is the angle at the deepest point: 180° is a straight leg, 130° or less is a lunge.'),
+    );
+  };
+  /** The one thing the footwork numbers say to work on. */
+  const footCue = () => {
+    const f = sm.footwork?.[usKeys[0]];
+    if (!f || f.reaches < 4) return 'Not enough movement was seen to pick out patterns yet.';
+    const slow = Object.entries(f.corners).filter(([, v]) => v!.n >= 2 && v!.back !== null).sort((a, b) => (b[1]!.back! / Math.max(0.1, b[1]!.out)) - (a[1]!.back! / Math.max(0.1, a[1]!.out)))[0];
+    if (f.lunged !== null && f.lunged < 0.5) return `Get lower at the net: a real lunge on only ${pct(f.lunged)} of the trips forward.`;
+    if (f.recovered < 0.6) return `Come back to base quicker: back within ${FOOTWORK.backWithin} s after only ${pct(f.recovered)} of the trips.`;
+    if (slow) return `Slowest coming back from: ${(CORNER[slow[0]] ?? slow[0]).toLowerCase()} (${slow[1]!.back!.toFixed(1)} s back against ${slow[1]!.out.toFixed(1)} s out).`;
+    return 'No repeated faults stood out in this session.';
+  };
   const techniqueTable = (key: string) => {
     const rows = sm.technique[key] ?? [];
     if (!rows.length) return h('p', { class: 'hint' }, 'Not enough strokes were seen to judge technique.');
@@ -138,7 +167,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
     );
   };
 
-  const types = STROKE_ORDER.filter((t) => sm.strokes.us[t] || sm.strokes.them[t]);
+  const types = noShuttle ? [] : STROKE_ORDER.filter((t) => sm.strokes.us[t] || sm.strokes.them[t]);
   const shots = sm.rallies.map((r) => r.shots);
   const log = saved.log ?? [];
   const error = h('p', { class: 'error', role: 'alert' });
@@ -364,7 +393,8 @@ export function summaryScreen(app: App, input: SummaryInput) {
       h('header', { class: 'brand' },
         h('h1', {}, asCoach ? `${saved.owner!.name}: session` : 'Session summary'),
         h('p', {}, `${new Date(saved.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${setup.mode} · ${setup.coachView ? 'group' : setup.format} · ${fmtTime(sm.duration)}`),
-        sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
+        noShuttle ? h('p', { class: 'hint' }, 'Footwork practice with no shuttle: movement is analysed, strokes are not counted.') : null,
+        !noShuttle && sm.drill && h('p', { class: 'hint' }, sm.drill.kind === 'feeding' ? `Looks like shuttle feeding${sm.drill.focus ? `: ${sm.drill.focus} practice` : ''}` : sm.drill.kind === 'single-stroke' ? `Looks like ${sm.drill.focus} practice` : 'Looks like rally play'),
         saved.marks?.length ? h('p', { class: 'hint' }, `Tagged: ${saved.marks.map((m) => `${fmtTime(m.t)} ${m.value}${m.kind === 'people' ? ' on court' : ''}`).join(' · ')}`) : null,
         saved.info && h('p', { class: 'hint' }, `${saved.info.version ? `${saved.info.version} · ` : ''}${saved.info.fps} pose readings a second · camera ${saved.info.video} · shuttle seen ${saved.info.flights} times · ${saved.info.mic?.startsWith('off') ? `microphone ${saved.info.mic}` : `${saved.info.hits} hits heard`}`),
         scoreLine && h('p', { class: 'final-score' }, `Score: ${scoreLine}`),
@@ -373,7 +403,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
         h('h2', {}, 'Work on next'),
         fixes.length
           ? h('ol', { class: 'cues' }, fixes.map((r) => h('li', {}, h('strong', {}, `${tag(r)}${r.label}. `), r.fix, h('span', { class: 'hint' }, ` (missed ${r.total - r.pass} of ${r.total})`))))
-          : h('p', { class: 'hint' }, judged.length ? 'No repeated faults stood out in this session.' : 'Not enough strokes were seen to pick out patterns yet.'),
+          : h('p', { class: 'hint' }, noShuttle ? footCue() : judged.length ? 'No repeated faults stood out in this session.' : 'Not enough strokes were seen to pick out patterns yet.'),
         strengths.length ? h('h3', {}, 'Going well') : null,
         strengths.length ? h('ul', { class: 'cues good' }, strengths.map((r) => h('li', {}, `${tag(r)}${r.good || r.label}`, h('span', { class: 'hint' }, ` (${r.pass} of ${r.total})`)))) : null,
       ),
@@ -385,7 +415,8 @@ export function summaryScreen(app: App, input: SummaryInput) {
         const rt = st ? avg(st.reactions) : null;
         return h('section', { class: 'card' },
           h('h2', {}, n > 1 ? `${name(k)}: technique and movement` : 'Technique and movement'),
-          techniqueTable(k),
+          noShuttle ? null : techniqueTable(k),
+          footworkBlock(k),
           st && h('div', { class: 'move' },
             heatmap(st.heat),
             h('dl', {},
@@ -425,7 +456,7 @@ export function summaryScreen(app: App, input: SummaryInput) {
                 h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), h('td', { class: 'num' }, sm.strokeTotal.us), h('td', {}), h('td', {}), h('td', { class: 'num' }, sm.strokeTotal.them)),
               ),
             )
-          : h('p', { class: 'hint' }, saved.setup.footwork ? 'Footwork session: strokes were not counted.' : 'No strokes were detected.'),
+          : h('p', { class: 'hint' }, noShuttle ? 'Footwork practice: strokes were not counted.' : 'No strokes were detected.'),
         log.length
           ? h('details', {},
               h('summary', {}, `Stroke by stroke (${log.length})`),
