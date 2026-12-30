@@ -4,6 +4,10 @@
  * newest few are kept and older ones are dropped to save space.
  */
 const KEEP = 4;
+/** Videos that have not reached Google Drive yet are kept beyond that, up to this many, so a long day of recording loses none. */
+const KEEP_UNSENT = 40;
+const sentToDrive = () => new Set((localStorage.getItem('xdab.drive.done') ?? '').split(',').filter(Boolean));
+const driveInUse = () => localStorage.getItem('xdab.drive.on') === '1';
 
 function db(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -27,6 +31,10 @@ async function store(id: string, blob: Blob) {
       // The picture of a session lives beside its video and goes when the video goes.
       const videos = (all.result as Stored[]).filter((x) => !x.id.endsWith(':map')).sort((a, b) => b.at - a.at);
       const keep = new Set(videos.slice(0, KEEP).map((x) => x.id));
+      if (driveInUse()) {
+        const sent = sentToDrive();
+        videos.filter((x) => !sent.has(x.id)).slice(0, KEEP_UNSENT).forEach((x) => keep.add(x.id));
+      }
       const old = (all.result as Stored[]).filter((x) => !keep.has(x.id.replace(/:map$/, '')) && x.id !== id);
       old.forEach((o) => os.delete(o.id));
     };
@@ -57,6 +65,8 @@ export interface Recording {
 }
 
 export function startRecording(id: string, video: MediaStream | null, audio: MediaStream | null): Recording {
+  // Ask the phone not to clear the videos by itself when it runs short of space.
+  void navigator.storage?.persist?.().catch(() => false);
   const none: Recording = { active: false, stop: async () => {} };
   if (!video || typeof MediaRecorder === 'undefined') return none;
   // The camera runs at up to 60 pictures a second for the shuttle search. Saving all of them would keep the

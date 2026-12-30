@@ -11,7 +11,7 @@ import { loadSessions } from './storage';
 import { loadMap, loadRecording } from './videoRecorder';
 import { zip } from './zip';
 
-const K = { on: 'xdab.drive.on', done: 'xdab.drive.done', err: 'xdab.drive.err' };
+const K = { on: 'xdab.drive.on', done: 'xdab.drive.done', err: 'xdab.drive.err', gone: 'xdab.drive.gone' };
 
 /** Remembered from the server: whether the admin has connected a Drive. */
 export const setDriveOn = (on: boolean | undefined) => localStorage.setItem(K.on, on ? '1' : '0');
@@ -25,8 +25,13 @@ export const driveBusy = () => running.size > 0;
 export function sendToDrive(sessionId: string, build: () => Promise<Blob>): Promise<void> {
   const going = running.get(sessionId);
   if (going) return going;
+  const tell = (what: string, msg = '') => void api('POST', `sessions/${sessionId}/drive-report`, { what, msg: `${VERSION} ${msg}` }).catch(() => {});
+  const t0 = Date.now();
+  let size = 0;
   const job = (async () => {
     const file = await build();
+    size = file.size;
+    tell('start', `${Math.round(size / 1e6)} MB`);
     const r = await api<{ url: string }>('POST', `sessions/${sessionId}/drive-upload`, { size: file.size, version: VERSION });
     if (!r.ok) throw new Error(r.error);
     const put = await fetch(r.data.url, { method: 'PUT', headers: { 'content-type': 'application/zip' }, body: file }).catch(() => null);
@@ -34,7 +39,8 @@ export function sendToDrive(sessionId: string, build: () => Promise<Blob>): Prom
     if (!put.ok) throw new Error(`Google Drive answered ${put.status}`);
     const done = (localStorage.getItem(K.done) ?? '').split(',').filter(Boolean);
     localStorage.setItem(K.done, [...done, sessionId].slice(-300).join(','));
-  })().then(() => localStorage.removeItem(K.err), (e) => {
+  })().then(() => { localStorage.removeItem(K.err); tell('sent', `${Math.round(size / 1e6)} MB in ${Math.round((Date.now() - t0) / 1000)} s`); }, (e) => {
+    tell('failed', `${String((e as Error).message ?? e).slice(0, 200)} after ${Math.round((Date.now() - t0) / 1000)} s, ${Math.round(size / 1e6)} MB, ${navigator.onLine ? 'online' : 'offline'}`);
     // Kept so the home screen can say what went wrong, and so the next session's data carries it for diagnosis.
     localStorage.setItem(K.err, JSON.stringify({ id: sessionId.slice(0, 8), msg: String((e as Error).message ?? e).slice(0, 160), at: new Date().toISOString() }));
     throw e;
@@ -62,9 +68,18 @@ export async function sendUnsent(): Promise<void> {
     await syncAll();
     for (const s of loadSessions().filter((x) => x.synced && !driveSent(x.id)).reverse()) {
       const video = await loadRecording(s.id);
-      if (!video) continue;
+      if (!video) {
+        // Said once per session, so it is known which videos were lost on the phone and never sent.
+        const gone = (localStorage.getItem(K.gone) ?? '').split(',').filter(Boolean);
+        if (!gone.includes(s.id)) {
+          localStorage.setItem(K.gone, [...gone, s.id].slice(-300).join(','));
+          void api('POST', `sessions/${s.id}/drive-report`, { what: 'missing', msg: `${VERSION} video not on the phone` }).catch(() => {});
+        }
+        continue;
+      }
       const map = await loadMap(s.id);
-      try { await sendToDrive(s.id, () => sessionZip(s, video, map)); } catch { break; /* no connection or Drive trouble: try again next time */ }
+      // One that fails must not hold up the others; with no connection at all the rest are left for next time.
+      try { await sendToDrive(s.id, () => sessionZip(s, video, map)); } catch { if (!navigator.onLine) break; }
     }
   } finally { sweeping = false; }
 }

@@ -593,6 +593,17 @@ route('POST', 'sessions/:id/drive-upload', async (req, _res, [id]) => {
   return { url: await drive(() => openUpload(name, size, 'application/zip', origin)), name };
 });
 
+// The phone says how sending a video went (asked, sent, failed and why, video no longer on the phone).
+route('POST', 'sessions/:id/drive-report', async (req, _res, [id]) => {
+  auth(req);
+  if (!UUID.test(id)) fail(404, 'not found');
+  const body = await readJson(req);
+  const clean = (v: unknown, n: number) => String(v ?? '').replace(/[^\x20-\x7e]/g, ' ').slice(0, n);
+  run('INSERT INTO drive_log (session_id, at, what, msg) VALUES (?, ?, ?, ?)', id, new Date().toISOString(), clean(body.what, 20), clean(body.msg, 300));
+  run('DELETE FROM drive_log WHERE n <= (SELECT MAX(n) FROM drive_log) - 2000');
+  return { ok: true };
+});
+
 // ---- analysis feed -----------------------------------------------------------
 // Read access for whoever tunes the rules, without a player's sign-in: every session's
 // data, and its video while one is held. Off unless FEED_KEY is set on the server.
@@ -607,6 +618,10 @@ route('GET', 'feed', async (req, _res, _p, url) => {
   const since = url.searchParams.get('since') ?? '';
   const rows = all('SELECT s.id, s.date, s.mode, s.format, s.duration, s.strokes, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.date > ? ORDER BY s.date DESC LIMIT 200', since);
   return Promise.all(rows.map(async (r) => ({ ...r, video: (await storedVideo(r.id as string))?.size ?? 0 })));
+});
+route('GET', 'feed-drive-log', (req) => {
+  feedAuth(req);
+  return all('SELECT session_id, at, what, msg FROM drive_log ORDER BY n DESC LIMIT 400');
 });
 route('GET', 'feed/:id', (req, _res, [id]) => {
   feedAuth(req);

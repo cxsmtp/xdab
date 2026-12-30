@@ -67,6 +67,15 @@ export function openDb(dataDir: string): DatabaseSync {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS notes_session ON notes(session_id, created_at);
+
+    -- What each phone said about sending a session's video to Google Drive: for finding out why one did not arrive.
+    CREATE TABLE IF NOT EXISTS drive_log (
+      n          INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      what       TEXT NOT NULL,
+      msg        TEXT NOT NULL DEFAULT ''
+    );
   `);
   // Added after the first release: the racket hand saved on a profile.
   const cols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
