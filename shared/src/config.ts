@@ -169,6 +169,13 @@ export const CFG = {
     midDepth: 4.5,
     jumpRise: 0.2,
   },
+  /** How large (torso, as a share of the picture's height) and how often (readings a second) a player must be seen for technique to be judged. */
+  detail: {
+    fineTorso: 0.07,
+    fineRate: 8,
+    coarseTorso: 0.04,
+    coarseRate: 4,
+  },
   /** Telling shuttle play from practice without a shuttle (see Session.playVerdict). */
   play: {
     /** A hit this close (s) to a swing's peak goes with it. */
@@ -182,6 +189,19 @@ export const CFG = {
   rally: {
     /** Seconds without any stroke before the rally is considered over. */
     gap: 4.0,
+    /**
+     * A rally starts from players in position, as a service does: the first stroke only counts if its
+     * player stood still (within `setRadius` m) and upright (torso at least this share of its full
+     * height) for `setFor` seconds at some point in the `setLookBack` seconds before. Until then nothing
+     * is counted or coached: people fetching shuttles or chatting between rallies swing their arms too.
+     */
+    startSet: 1,
+    setFor: 0.7,
+    setRadius: 0.5,
+    setUpright: 0.7,
+    setLookBack: 3.2,
+    /** A swing from each side this close together (s) is an exchange under way, whoever was standing how. */
+    exchange: 2.5,
   },
   movement: {
     maxSpeed: 9,
@@ -191,7 +211,16 @@ export const CFG = {
     splitAmplitude: 0.09,
     recoverWindow: 1.6,
     recoverRadius: 1.3,
-    recoverGain: 0.5,
+    recoverGain: 0.4,
+    /**
+     * Off: where to stand after a shot depends on the shot, the opponent and the player's own reading of
+     * the rally, and on a real clip this check called 5 of 6 positions wrong. Until it can be checked
+     * against a coach's eye it is not given as a fault; the footwork table shows the times instead.
+     */
+    coverCheck: 0,
+    /** The covering spot leans this share of the way (at most `coverShiftMax` m) towards the side the shuttle was played to. */
+    coverShift: 0.3,
+    coverShiftMax: 0.7,
   },
   track: {
     minVisibility: 0.35,

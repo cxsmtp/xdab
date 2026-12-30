@@ -8,7 +8,11 @@ export interface SavedSession {
   date: string;
   setup: SessionSetup;
   summary: SessionSummary;
-  score?: { games: { us: number; them: number }[]; current: { us: number; them: number } };
+  score?: {
+    games: { us: number; them: number }[]; current: { us: number; them: number };
+    /** Each point as given (by the app's own call or by hand) and each undo, in order, with session seconds. */
+    log?: { t: number; rally?: number; team?: 'us' | 'them'; by?: 'auto' | 'hand'; undo?: boolean }[];
+  };
   /** How the phone coped: pose readings per second, camera picture size, and how the shuttle was watched. */
   info?: { version?: string; diag?: Record<string, unknown>; fps: number; video: string; mic?: string; shuttle: string; flights: number; hits: number; eye?: { frames: number; fps: number; cands: number; path?: string; ms?: number } };
   /**

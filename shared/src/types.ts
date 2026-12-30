@@ -71,6 +71,8 @@ export interface StrokeEvent {
   zone: Zone;
   court: Pt;
   jump: boolean;
+  /** How much of the technique could honestly be judged from the picture (see rules.detailLevel). */
+  detail?: 'fine' | 'coarse' | 'none';
   /** How the stroke was noticed: the hit was heard (and a swing matched it), only the swing was seen, or the shuttle was seen leaving. */
   source?: 'heard' | 'seen' | 'shuttle';
   /** The shuttle's flight after this stroke, when it was followed: speed and rise in hitter torso heights, and seconds in view. */

@@ -37,6 +37,8 @@ export interface RawStroke {
   zone: Zone;
   court: Pt;
   jump: boolean;
+  /** The player stood in position (still and upright) at some point in the few seconds before: how a rally starts. */
+  set: boolean;
   window: SwingWindow;
 }
 
@@ -255,7 +257,8 @@ export class PlayerAnalyzer {
     const base = median(inRange(win, peakT - 0.6, peakT - 0.3).map((x) => x.ankleY));
     const top = Math.min(...inRange(win, peakT - 0.15, peakT + 0.15).map((x) => x.ankleY));
     const landed = median(inRange(win, peakT + 0.2, peakT + 0.4).map((x) => x.ankleY));
-    const jump = base > 0 && (base - top) / torsoPx >= k.jumpRise && (landed - top) / torsoPx >= 0.6 * k.jumpRise;
+    // A jump lasts a few tenths of a second: with too few readings through it, none is claimed.
+    const jump = inRange(win, peakT - 0.2, peakT + 0.2).length >= 3 && base > 0 && (base - top) / torsoPx >= k.jumpRise && (landed - top) / torsoPx >= 0.6 * k.jumpRise;
 
     // Which side of the body the hand came from on its way to the shuttle.
     const approach = inRange(win, peakT - 0.15, peakT - 0.02);
@@ -278,6 +281,18 @@ export class PlayerAnalyzer {
     const before = inRange(this.samples, peakT - 1.0, peakT - 0.2);
     const still = before.length >= 2 && dist(before[0].court, before[before.length - 1].court) < 0.5;
     const isServe = !this.rallyLiveAtStart && category !== 'overhead' && still;
+    // In position before play: stood on one spot, upright, for most of a second. Someone walking
+    // about, or bent over picking shuttles up, never is.
+    const lead = inRange(this.samples, peakT - CFG.rally.setLookBack, peakT - 0.15);
+    const upright = (x: Sample) => -shoulderMid(x.w).y / Math.max(1e-6, x.torso) >= CFG.rally.setUpright;
+    let set = false;
+    for (let i = 0; i < lead.length && !set; i++) {
+      if (!upright(lead[i])) continue;
+      for (let j = i + 1; j < lead.length; j++) {
+        if (dist(lead[i].court, lead[j].court) > CFG.rally.setRadius || !upright(lead[j])) break;
+        if (lead[j].t - lead[i].t >= CFG.rally.setFor) { set = true; break; }
+      }
+    }
 
     // How hard it was hit: from the loudness of the hit when one was heard, otherwise from the swing speed.
     const hard = power ? power === 'hard' : peakSpeed >= 0.8 * k.powerSpeed;
@@ -297,7 +312,7 @@ export class PlayerAnalyzer {
     }
 
     return {
-      t: contactT, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump,
+      t: contactT, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump, set,
       window: { samples: win, peakT, hand, torso },
     };
   }

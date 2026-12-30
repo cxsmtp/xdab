@@ -401,6 +401,9 @@ export function summaryScreen(app: App, input: SummaryInput) {
       ),
       h('section', { class: 'card' },
         h('h2', {}, 'Work on next'),
+        sm.detail && sm.detail.fine < sm.detail.fine + sm.detail.coarse + sm.detail.none
+          ? h('p', { class: 'hint' }, `Arm and shoulder technique was judged on ${sm.detail.fine} of ${sm.detail.fine + sm.detail.coarse + sm.detail.none} strokes${sm.detail.none ? `, and nothing at all on ${sm.detail.none}` : ''}: on the rest the player was too small in the picture, or read too few times a second, for an honest call. Closer, or zoomed in, gives more.`)
+          : null,
         fixes.length
           ? h('ol', { class: 'cues' }, fixes.map((r) => h('li', {}, h('strong', {}, `${tag(r)}${r.label}. `), r.fix, h('span', { class: 'hint' }, ` (missed ${r.total - r.pass} of ${r.total})`))))
           : h('p', { class: 'hint' }, noShuttle ? footCue() : judged.length ? 'No repeated faults stood out in this session.' : 'Not enough strokes were seen to pick out patterns yet.'),

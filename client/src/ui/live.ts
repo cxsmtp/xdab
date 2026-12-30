@@ -144,7 +144,7 @@ export async function liveScreen(app: App) {
       const mine = session.strokes.filter((x) => x.team === 'us').length;
       scoreEl.replaceChildren(
         h('span', { class: 'pts small' }, `Rally ${session.rallies.length + (session.rallyLive ? 1 : 0)}`),
-        h('span', { class: 'games' }, `${mine} strokes analysed`),
+        h('span', { class: 'games' }, session.rallyLive || !mine ? `${mine} strokes analysed` : `${mine} strokes · waiting for players in position`),
       );
     }
   };
@@ -162,6 +162,8 @@ export async function liveScreen(app: App) {
     } else {
       feedOpp.textContent = `Opponent: ${label.toLowerCase()}`;
     }
+    // A new rally has begun and nobody said who won the last one: by the rules its winner is whoever serves now.
+    if (board && awaitingWinner && session.serveBy) awardAuto(session.serveBy);
     setAwaiting(false);
     renderScore();
   };
@@ -182,7 +184,19 @@ export async function liveScreen(app: App) {
 
   const usBtn = h('button', { type: 'button', class: 'point us', onclick: () => award('us') }, '+ Us');
   const themBtn = h('button', { type: 'button', class: 'point them', onclick: () => award('them') }, '+ Them');
-  const undoBtn = h('button', { type: 'button', onclick: () => { if (board?.undo()) renderScore(); } }, 'Undo');
+  const undoBtn = h('button', { type: 'button', onclick: () => { if (board?.undo()) { scoreLog.push({ t: Math.round(session.elapsed), undo: true }); renderScore(); } } }, 'Undo');
+  /** Every point as it was given, by the app or by hand, and every undo: the record the scoring is checked against later. */
+  const scoreLog: NonNullable<NonNullable<SavedSession['score']>['log']> = [];
+  /** The app's own call for the rally that just ended. A tap on Undo and then the right side corrects it. */
+  function awardAuto(team: Team) {
+    if (!board || board.state.matchWinner) return;
+    const last = session.rallies[session.rallies.length - 1];
+    if (last && !last.winner) last.winner = team;
+    board.rallyWon(team);
+    scoreLog.push({ t: Math.round(session.elapsed), rally: last?.index, team, by: 'auto' });
+    notice.textContent = `Point given to ${team === 'us' ? 'us' : 'them'} by the app (they serve now). Wrong? Tap Undo, then the right side.`;
+    window.setTimeout(() => { if (notice.textContent?.startsWith('Point given')) notice.textContent = ''; }, 5000);
+  }
 
   function setAwaiting(on: boolean) {
     awaitingWinner = on;
@@ -196,6 +210,7 @@ export async function liveScreen(app: App) {
     if (!board) return;
     session.finishRally(team);
     const res = board.rallyWon(team);
+    scoreLog.push({ t: Math.round(session.elapsed), rally: session.rallies.length, team, by: 'hand' });
     setAwaiting(false);
     if (res.matchWon) {
       renderScore();
@@ -595,7 +610,7 @@ export async function liveScreen(app: App) {
         ? { clock: { start: Math.round(Date.now() - (performance.now() - session.firstT * 1000)), ...(videoBegan ? { video: videoBegan } : {}), zone: -new Date().getTimezoneOffset() } }
         : {}),
       ...(app.forPlayer ? { playerId: app.forPlayer.id, playerName: app.forPlayer.name } : {}),
-      score: board ? { games: board.state.finishedGames, current: board.state.points } : undefined,
+      score: board ? { games: board.state.finishedGames, current: board.state.points, ...(scoreLog.length ? { log: scoreLog } : {}) } : undefined,
     };
     saveSession(saved);
     void syncAll();

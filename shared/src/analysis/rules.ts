@@ -1,3 +1,4 @@
+import { CFG } from '../config';
 import { angle3, dist3, mid3 } from '../geometry';
 import { L } from '../pose/landmarks';
 import type { Feedback, StrokeType } from '../types';
@@ -180,10 +181,34 @@ export const RULES: Rule[] = [
   },
 ];
 
+/** Checks that read the arm and shoulders closely; the rest read the legs and the body as a whole. */
+const FINE = new Set(['reach', 'elbow-prep', 'balance-arm', 'rotation', 'serve-height']);
+
+/**
+ * How much of a stroke can honestly be judged from this picture. A player who is small in the frame,
+ * or read only a few times a second, shows where they are and roughly how they move, but not what
+ * their elbow or shoulders did during a swing that lasts a third of a second. Then nothing is said
+ * about it, rather than something that looks precise and is not.
+ */
+export function detailLevel(s: RawStroke): 'fine' | 'coarse' | 'none' {
+  const c = CFG.detail;
+  const w = s.window.samples.filter((x) => x.t >= s.window.peakT - 0.4 && x.t <= s.window.peakT + 0.3);
+  if (!w.length) return 'none';
+  const rate = w.length / 0.7;
+  const sizes = w.map((x) => x.torsoImg).sort((a, b) => a - b);
+  const size = sizes[sizes.length >> 1];
+  if (size >= c.fineTorso && rate >= c.fineRate) return 'fine';
+  if (size >= c.coarseTorso && rate >= c.coarseRate) return 'coarse';
+  return 'none';
+}
+
 export function evaluateStroke(s: RawStroke): Feedback[] {
   const out: Feedback[] = [];
+  const level = detailLevel(s);
+  if (level === 'none') return out;
   for (const r of RULES) {
     if (!r.applies.includes(s.type)) continue;
+    if (level !== 'fine' && FINE.has(r.id)) continue;
     const ok = r.check(s);
     if (ok === null) continue;
     out.push({ rule: r.id, label: r.label, ok, msg: ok ? r.good : r.fix });
@@ -204,9 +229,9 @@ export const MOVEMENT_RULES = {
     fix: 'Add a small split step as your opponent hits',
   },
   recovery: {
-    label: 'Recovery to base',
-    good: 'Quick recovery to base',
-    fix: 'Recover to your base straight after the shot',
+    label: 'Covering the reply',
+    good: 'Moved back to cover the replies',
+    fix: 'After the shot you stayed where you hit it: move back towards the middle, a little to the side you played to',
   },
 } as const;
 

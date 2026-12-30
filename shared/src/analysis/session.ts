@@ -7,7 +7,7 @@ import type { Feedback, Pt, RallySummary, SessionSetup, Side, SlotId, StrokeEven
 import type { Hit } from '../audio/hits';
 import type { Flight } from '../vision/shuttle';
 import { arm, heightAboveShoulders, inRange, kneeAngles, PlayerAnalyzer, type Power, type RawStroke, type Sample } from './playerAnalyzer';
-import { ALL_RULE_LABELS, evaluateStroke, MOVEMENT_RULES } from './rules';
+import { ALL_RULE_LABELS, detailLevel, evaluateStroke, MOVEMENT_RULES } from './rules';
 
 export type PlayerKey = 'us1' | 'us2' | 'them1' | 'them2';
 
@@ -57,6 +57,10 @@ export interface SessionSummary {
   /** Every swing of ours: [time, hand speed m/s, seconds to the nearest heard hit or null, shuttle seen leaving 1/0]. */
   swings?: [number, number, number | null, number][];
   /** Whether a shuttle was being hit at all, judged from how often our swings had a hit sound with them. */
+  /** Swings between rallies that were not counted because nobody was in position. */
+  idleSwings?: number;
+  /** How many of our strokes could be judged in detail (arm and shoulders), only roughly (legs and body), or not at all. */
+  detail?: { fine: number; coarse: number; none: number };
   play?: { verdict: 'shuttle' | 'none' | 'unsure'; swings: number; withHit: number; chance: number; auto: 'shuttle' | 'none' | 'unsure' };
   /** Trips away from base and back, per player of ours (see footwork.ts). */
   footwork?: Record<string, FootworkSummary & { list: Reach[] }>;
@@ -100,6 +104,11 @@ export class Session {
   countStrokes = true;
   /** Set when the person recording said what is going on (a rally, feeding...): then nothing is second-guessed. */
   playTagged = false;
+  /** Swings between rallies that were not counted because nobody was in position. */
+  idleSwings = 0;
+  /** Which side looked to be serving the rally in progress (or the last one). */
+  serveBy: Team | null = null;
+  private startCand: { t: number; team: Team } | null = null;
   /** Set when the whole session so far was tagged as footwork with no shuttle. */
   footworkTagged = false;
   private heardTotal = 0;
@@ -259,12 +268,28 @@ export class Session {
     // Footwork practice: arms swing and other courts' hits are heard, but no shuttle is being played here.
     if (!this.countStrokes) return null;
     const team = this.teamOf(slot);
+    if (!this.rally && CFG.rally.startSet) {
+      // Between rallies. Play starts from players in position; anything else is somebody fetching a
+      // shuttle, stretching or talking. The one exception is a clear exchange: a swing from each side.
+      const c0 = this.startCand;
+      const exchange = !!c0 && c0.team !== team && raw.t > c0.t && raw.t - c0.t <= CFG.rally.exchange;
+      if (!raw.set && !exchange) {
+        this.startCand = { t: raw.t, team };
+        this.idleSwings++;
+        return null;
+      }
+      this.startCand = null;
+      // By the rules the side that won the last rally serves this one. A serve-like first stroke means
+      // that side is serving; anything else is taken as the return of the other side's serve.
+      this.serveBy = raw.type.startsWith('serve') ? team : team === 'us' ? 'them' : 'us';
+    }
     const ev: StrokeEvent = {
       id: this.nextId++, slot, team, t: raw.t, type: raw.type, category: raw.category, side: raw.side,
       hand: raw.hand, peakSpeed: raw.peakSpeed, zone: raw.zone, court: raw.court, jump: raw.jump,
       source,
       ...(loud === undefined ? {} : { loud }),
       feedback: team === 'us' ? evaluateStroke(raw) : [],
+      ...(team === 'us' ? { detail: detailLevel(raw) } : {}),
     };
     this.recordStroke(ev);
     return ev;
@@ -596,9 +621,9 @@ export class Session {
       for (const [slot, an] of this.analyzers) {
         if (this.teamOf(slot) === 'us') this.pending.push({ due: ev.t + m.reactWindow, run: () => this.checkResponse(slot, an, ev.t) });
       }
-    } else if (this.setup.format === 'singles') {
+    } else if (this.setup.format === 'singles' && CFG.movement.coverCheck) {
       const an = this.analyzers.get(ev.slot)!;
-      this.pending.push({ due: ev.t + m.recoverWindow, run: () => this.checkRecovery(ev.slot, an, ev.t) });
+      this.pending.push({ due: ev.t + m.recoverWindow, run: () => this.checkRecovery(ev.slot, an, ev.t, ev) });
     }
   }
 
@@ -608,6 +633,8 @@ export class Session {
     const win = inRange(an.samples, t0 - m.splitWindow, t0 + m.reactWindow);
     const at = [...win].reverse().find((s) => s.t <= t0);
     if (!at || win.length < 5) return;
+    // Too small in the picture to say what the knees and racket were doing.
+    if (at.torsoImg < CFG.detail.coarseTorso) return;
 
     const k = kneeAngles(at);
     const hand = an.handedness === 'auto' ? null : an.handedness;
@@ -635,12 +662,18 @@ export class Session {
     }
   }
 
-  private checkRecovery(slot: SlotId, an: PlayerAnalyzer, t0: number) {
+  private checkRecovery(slot: SlotId, an: PlayerAnalyzer, t0: number, ev?: StrokeEvent) {
     const m = CFG.movement;
     const start = an.courtAt(t0);
     const later = inRange(an.samples, t0 + 0.2, t0 + m.recoverWindow);
     if (!start || later.length < 3) return;
-    const base = this.fromOwnHalf(an.side, { x: COURT_W / 2, y: NET_Y + 3.3 });
+    // There is no one base. Where to stand depends on what was played: nearer the net after a net
+    // shot or drop, deeper after a clear or lift, and a little to the side the shuttle went to, since
+    // the straight reply comes back quickest. Only standing still where the shot was hit is a fault.
+    const depth = !ev ? 3.3 : ['net-shot', 'drop', 'net-kill', 'block'].includes(ev.type) ? 2.7 : ['clear', 'lift', 'serve-high'].includes(ev.type) ? 3.8 : 3.3;
+    const base = this.fromOwnHalf(an.side, { x: COURT_W / 2, y: NET_Y + depth });
+    const toX = ev?.toX ?? ev?.to?.x;
+    if (toX !== undefined) base.x += Math.max(-m.coverShiftMax, Math.min(m.coverShiftMax, (toX - COURT_W / 2) * m.coverShift));
     const d0 = dist(start, base);
     if (d0 <= m.recoverRadius) return;
     const d1 = Math.min(...later.map((s) => dist(s.court, base)));
@@ -763,6 +796,8 @@ export class Session {
       ...(this.replies.length ? { repliesHeard: this.replies } : {}),
       ...(this.swingLog.length ? { swings: this.swingLog } : {}),
       play: this.playVerdict(),
+      detail: this.strokes.filter((x) => x.team === 'us').reduce((a, x) => { a[x.detail ?? 'none']++; return a; }, { fine: 0, coarse: 0, none: 0 }),
+      idleSwings: this.idleSwings,
       footwork: Object.fromEntries(Object.entries(this.tracks).map(([k, tr]) => {
         const reaches = findReaches(tr);
         return [k, { ...summariseFootwork(reaches), list: reaches.slice(0, 600) }];
