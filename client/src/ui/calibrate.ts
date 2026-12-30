@@ -2,6 +2,7 @@ import { courtHomography, type CourtDetection, type Pt } from '@xdab/shared';
 import { currentCameraId, listCameras, openCamera, quality, rememberCamera, setQuality, setZoom, zoomRange, type CameraInfo } from '../camera';
 import { AUTO_ACCEPT, findCourt, viewScore } from '../courtFinder';
 import { watchUpright } from '../upright';
+import { driveProblem } from '../drive';
 import { layScreen, nextTurn, saveTurn, touchShare } from '../frame';
 import { saveCorners } from '../storage';
 import { createStage, DEFAULT_CORNERS, type App } from './app';
@@ -335,6 +336,7 @@ export function calibrateScreen(app: App) {
     app.diag = {
       courtMs, byHand: manual, autoTurned, autoZoom: autoZoom ? [autoZoom.from, autoZoom.to] : null, cameras: rawLabels, camera: app.stream?.getVideoTracks()[0]?.label ?? '',
       zoom: z ? [z.min, z.max, z.now] : null, quality: quality(), frameRate: st?.frameRate ?? null,
+      driveProblem: driveProblem(),
       fullscreen: !!document.fullscreenElement, screen: `${screen.width}x${screen.height}`, agent: navigator.userAgent.slice(0, 160),
     };
     leave();

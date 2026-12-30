@@ -6,12 +6,12 @@ import { VERSION } from './version';
  * the XDab server and no phone ever holds the Drive's keys.
  */
 import type { SavedSession } from '@xdab/shared';
-import { api, getToken } from './api';
+import { api, getToken, syncAll } from './api';
 import { loadSessions } from './storage';
 import { loadMap, loadRecording } from './videoRecorder';
 import { zip } from './zip';
 
-const K = { on: 'xdab.drive.on', done: 'xdab.drive.done' };
+const K = { on: 'xdab.drive.on', done: 'xdab.drive.done', err: 'xdab.drive.err' };
 
 /** Remembered from the server: whether the admin has connected a Drive. */
 export const setDriveOn = (on: boolean | undefined) => localStorage.setItem(K.on, on ? '1' : '0');
@@ -34,7 +34,11 @@ export function sendToDrive(sessionId: string, build: () => Promise<Blob>): Prom
     if (!put.ok) throw new Error(`Google Drive answered ${put.status}`);
     const done = (localStorage.getItem(K.done) ?? '').split(',').filter(Boolean);
     localStorage.setItem(K.done, [...done, sessionId].slice(-300).join(','));
-  })().finally(() => running.delete(sessionId));
+  })().then(() => localStorage.removeItem(K.err), (e) => {
+    // Kept so the home screen can say what went wrong, and so the next session's data carries it for diagnosis.
+    localStorage.setItem(K.err, JSON.stringify({ id: sessionId.slice(0, 8), msg: String((e as Error).message ?? e).slice(0, 160), at: new Date().toISOString() }));
+    throw e;
+  }).finally(() => running.delete(sessionId));
   running.set(sessionId, job);
   return job;
 }
@@ -55,6 +59,7 @@ export async function sendUnsent(): Promise<void> {
   if (sweeping || !driveOn() || !getToken() || !navigator.onLine) return;
   sweeping = true;
   try {
+    await syncAll();
     for (const s of loadSessions().filter((x) => x.synced && !driveSent(x.id)).reverse()) {
       const video = await loadRecording(s.id);
       if (!video) continue;
@@ -62,6 +67,17 @@ export async function sendUnsent(): Promise<void> {
       try { await sendToDrive(s.id, () => sessionZip(s, video, map)); } catch { break; /* no connection or Drive trouble: try again next time */ }
     }
   } finally { sweeping = false; }
+}
+
+/** What the last failed upload said, if the latest attempt failed. */
+export const driveProblem = (): { id: string; msg: string; at: string } | null => { try { return JSON.parse(localStorage.getItem(K.err) ?? 'null'); } catch { return null; } };
+
+/** How many sessions on this phone still have a video that has not reached the Drive. */
+export async function driveWaiting(): Promise<number> {
+  if (!driveOn()) return 0;
+  let n = 0;
+  for (const s of loadSessions().filter((x) => !driveSent(x.id)).slice(0, 40)) if (await loadRecording(s.id).catch(() => null)) n++;
+  return n;
 }
 
 // ---- admin: connecting the Drive ------------------------------------------------

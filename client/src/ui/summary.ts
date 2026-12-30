@@ -331,16 +331,24 @@ export function summaryScreen(app: App, input: SummaryInput) {
     retryBtn.onclick = () => void keepOnServer(video, 2);
     void keepOnServer(video, 6);
     const build = () => sessionZip(saved, video, mapBlob);
+    let zipReady: Blob | null = null;
     zipBtn.hidden = false;
     zipBtn.onclick = async () => {
       zipBtn.disabled = true;
       try {
-        const file = await build();
+        error.textContent = '';
+        const file = (zipReady ??= await build());
         const shared = new File([file], zipName, { type: 'application/zip' });
         // On a phone the share sheet offers Drive and other apps; otherwise the file is downloaded.
-        if (navigator.canShare?.({ files: [shared] })) {
-          try { await navigator.share({ files: [shared], title: zipName }); } catch (e) { if ((e as Error).name !== 'AbortError') throw e; }
-        } else {
+        let viaSheet = !!navigator.canShare?.({ files: [shared] });
+        if (viaSheet) {
+          try { await navigator.share({ files: [shared], title: zipName }); } catch (e) {
+            // The phone only opens its share sheet straight after a tap, and a long video takes longer
+            // than that to pack. The file is ready now, so it is saved as a download instead.
+            if ((e as Error).name !== 'AbortError') viaSheet = false;
+          }
+        }
+        if (!viaSheet) {
           const a = h('a', { href: URL.createObjectURL(file), download: zipName });
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
@@ -354,7 +362,8 @@ export function summaryScreen(app: App, input: SummaryInput) {
     const send = async (triesLeft: number): Promise<void> => {
       driveBtn.hidden = true;
       if (!getToken()) return;
-      // The session's data has to reach the server first; it is sent in the background.
+      // The session's data has to reach the server first.
+      if (!loadSessions().find((x) => x.id === saved.id)?.synced) await syncAll();
       if (!loadSessions().find((x) => x.id === saved.id)?.synced) {
         if (triesLeft > 0) return void setTimeout(() => void send(triesLeft - 1), 3000);
         driveNote.textContent = 'Not sent to Google Drive yet: the session has not reached X1 Badminton.';

@@ -2,7 +2,7 @@ import { toListItem, type SessionListItem } from '@xdab/shared';
 import { cachedUser, getRemote, listPlayers, listRemote } from '../api';
 import { openCamera } from '../camera';
 import { loadNewerVersion } from '../version';
-import { driveBusy, sendUnsent } from '../drive';
+import { driveBusy, driveProblem, driveWaiting, sendUnsent } from '../drive';
 import { loadSessions, saveSetup } from '../storage';
 import type { Handedness } from '@xdab/shared';
 import type { App } from './app';
@@ -10,6 +10,18 @@ import { fmtTime, h, segmented } from './dom';
 
 export function setupScreen(app: App) {
   void loadNewerVersion(driveBusy).then(() => sendUnsent());
+  // Videos still on this phone: say so, and why, instead of leaving it to be discovered later.
+  const driveLine = h('p', { class: 'hint', hidden: true });
+  const sendBtn = h('button', { type: 'button', class: 'mini', hidden: true, onclick: () => { void sendUnsent().then(showDrive); window.setTimeout(showDrive, 500); } }, 'Send now');
+  const showDrive = () => void driveWaiting().then((n) => {
+    if (!driveLine.isConnected) return;
+    const p = driveProblem();
+    driveLine.hidden = sendBtn.hidden = n === 0;
+    driveLine.textContent = n === 0 ? '' : `${n} session video${n === 1 ? ' is' : 's are'} still on this phone, waiting to go to Google Drive${driveBusy() ? ' (sending now: keep the app open)' : ''}.${p && !driveBusy() ? ` Last try failed: ${p.msg}.` : ''}`;
+    sendBtn.hidden = n === 0 || driveBusy();
+    window.setTimeout(showDrive, 5000);
+  });
+  window.setTimeout(showDrive, 800);
   const s = app.setup;
   const user = cachedUser();
   const error = h('p', { class: 'error', role: 'alert' });
@@ -163,6 +175,7 @@ export function setupScreen(app: App) {
           (v) => { s.coachView = v === 'group'; s.format = v === 'singles' ? 'singles' : 'doubles'; groupHint.hidden = !s.coachView; renderPlayers(); }),
         groupHint,
         forWho,
+        driveLine, sendBtn,
         players,
       ),
       h('section', { class: 'card' },
