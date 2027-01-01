@@ -215,7 +215,7 @@ describe('academy: head coach, coaches under them, manager', () => {
     expect((await call('PUT', `sessions/${vid}`, { token: victim.token, body: session(vid) })).status).toBe(200);
     expect((await call('POST', 'academy/members', { token: head.token, body: { email: 'victim@example.com', name: 'x', role: 'manager' } })).body).toEqual({ ok: true });
     expect((await call('GET', `sessions/${vid}`, { token: head.token })).status).toBe(404);
-    expect((await call('GET', 'me', { token: victim.token })).body.invite).toEqual({ head: 'Head', role: 'manager' });
+    expect((await call('GET', 'me', { token: victim.token })).body.invite).toEqual({ head: 'Head', email: 'head@example.com', role: 'manager' });
     expect((await call('PATCH', 'me', { token: victim.token, body: { invite: 'decline' } })).body.invite).toBeNull();
     expect((await call('PATCH', 'me', { token: victim.token, body: { invite: 'accept' } })).status).toBe(409);
     expect((await call('GET', `sessions/${vid}`, { token: head.token })).status).toBe(404);
@@ -224,14 +224,17 @@ describe('academy: head coach, coaches under them, manager', () => {
     const junior2 = await signIn('junior2@example.com', 'Junior two', { isCoach: true });
     let manager = await signIn('manager@example.com', 'Manager');
     expect(junior.user.head).toBeNull();
-    expect(junior.user.invite).toEqual({ head: 'Head', role: 'coach' });
+    expect(junior.user.invite).toEqual({ head: 'Head', email: 'head@example.com', role: 'coach' });
     junior = { ...junior, user: (await call('PATCH', 'me', { token: junior.token, body: { invite: 'accept' } })).body };
     manager = { ...manager, user: (await call('PATCH', 'me', { token: manager.token, body: { invite: 'accept' } })).body };
     expect(junior.user.isCoach).toBe(true);
     expect(junior.user.head.name).toBe('Head');
     expect(manager.user.isManager).toBe(true);
-    // A coach can also join by choosing the head coach themselves.
-    expect((await call('PATCH', 'me', { token: junior2.token, body: { headId: head.user.id } })).status).toBe(200);
+    // Nobody joins an academy by choosing its head coach themselves: only by invitation.
+    expect((await call('PATCH', 'me', { token: junior2.token, body: { headId: head.user.id } })).status).toBe(403);
+    const j2mail = (await call('GET', 'me', { token: junior2.token })).body.email;
+    expect((await call('POST', 'academy/members', { token: head.token, body: { email: j2mail, name: 'J2', role: 'coach' } })).status).toBe(200);
+    expect((await call('PATCH', 'me', { token: junior2.token, body: { invite: 'accept' } })).status).toBe(200);
 
     fromAddress = '10.9.9.2';
     const p1 = await signIn('p1@example.com', 'Player one', { coachId: junior.user.id });

@@ -86,5 +86,9 @@ export function openDb(dataDir: string): DatabaseSync {
   if (!cols.some((c) => c.name === 'invite_head')) db.exec("ALTER TABLE users ADD COLUMN invite_head TEXT");
   if (!cols.some((c) => c.name === 'invite_role')) db.exec("ALTER TABLE users ADD COLUMN invite_role TEXT");
   if (!cols.some((c) => c.name === 'is_manager')) db.exec('ALTER TABLE users ADD COLUMN is_manager INTEGER NOT NULL DEFAULT 0');
+  // The name the inviter typed: shown to them until the person accepts, so an invitation never reveals who has an account.
+  if (!cols.some((c) => c.name === 'invite_name')) db.exec('ALTER TABLE users ADD COLUMN invite_name TEXT');
+  // Set when the head coach hands a player to one of the academy's coaches, so the player returns if that coach leaves.
+  if (!cols.some((c) => c.name === 'assigned_by')) db.exec('ALTER TABLE users ADD COLUMN assigned_by TEXT');
   return db;
 }

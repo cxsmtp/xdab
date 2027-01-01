@@ -1,8 +1,10 @@
-import { driveConnect, driveDisconnect, drivePoll, driveRestore, driveStatus, driveTest, type DriveStatus } from '../drive';
+import { driveOn, driveWaiting, driveConnect, driveDisconnect, drivePoll, driveRestore, driveStatus, driveTest, type DriveStatus } from '../drive';
 import type { CoachListItem, User } from '@xdab/shared';
-import { cachedUser, needsAccount, refreshUser, requestCode, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
+import { cachedUser, needsAccount, refreshUser, requestCode, roleName, searchCoaches, signOut, syncAll, updateProfile, verifyCode } from '../api';
 import type { App } from './app';
-import { h } from './dom';
+import { h, segmented } from './dom';
+import { saveSetup } from '../storage';
+import { VERSION } from '../version';
 
 /** Sign-in by emailed code, then the profile: name, coach role, chosen coach. */
 export function accountScreen(app: App) {
@@ -76,6 +78,8 @@ function signIn(app: App) {
 }
 
 function profile(app: App, user: User, welcome = false, message = '') {
+  const videoLine = h('p', { class: 'hint' });
+  void driveWaiting().then((n) => { videoLine.textContent = n ? `${n} session video${n === 1 ? ' is' : 's are'} still on this phone and will be sent when the home screen is open on Wi-Fi.` : driveOn() ? 'All session videos on this phone have been sent.' : ''; });
   const status = h('p', { class: 'hint', role: 'status' }, message);
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', maxLength: 60, value: user.name, placeholder: 'Your name', autocomplete: 'name', 'aria-label': 'Your name' });
@@ -129,23 +133,9 @@ function profile(app: App, user: User, welcome = false, message = '') {
   else if (user.head) headBox.replaceChildren(
     h('p', {}, 'Your head coach: ', h('strong', {}, user.head.name), '. They and the academy\u2019s managers can see your players\u2019 sessions.'),
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'danger', onclick: () => void apply({ headId: null }, 'You left the academy. Your players stay with you.') }, 'Leave academy')));
-  else {
-    const results = h('ul', { class: 'history' });
-    const search = h('input', { type: 'search', placeholder: 'Search head coaches by name', 'aria-label': 'Search head coaches by name' });
-    let seq = 0;
-    search.addEventListener('input', async () => {
-      const mine = ++seq;
-      if (!search.value.trim()) return void results.replaceChildren();
-      const r = await searchCoaches(search.value);
-      if (mine !== seq) return;
-      results.replaceChildren(...(r.ok && r.data.length
-        ? r.data.map((c) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => void apply({ headId: c.id }, `You now coach under ${c.name}.`) }, c.name)))
-        : [h('li', { class: 'hint' }, r.ok ? 'No coach by that name.' : r.error)]));
-    });
-    headBox.replaceChildren(h('p', { class: 'hint' }, 'If you coach in an academy, choose its head coach. They will see your players and their sessions. Leave this empty if you coach on your own or you are the head coach.'), search, results);
-  }
+  else headBox.replaceChildren(h('p', { class: 'hint' }, 'You coach on your own. To work in an academy, ask its head coach to invite you by email; the invitation appears here. To run an academy yourself, invite your coaches from "My players".'));
 
-  page(app, welcome || !user.name ? 'Welcome: set up your profile' : 'Your profile',
+  page(app, welcome || !user.name ? 'Welcome: set up your profile' : 'Settings',
     h('form', {
       class: 'card',
       onsubmit: (e: Event) => {
@@ -156,7 +146,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
         void apply({ name: n, isCoach: coachToggle.checked, hand: hand.value as 'R' | 'L' | 'auto' }, 'Saved.');
       },
     },
-      h('h2', {}, 'About you'),
+      h('h2', {}, 'About you', !!user.name && h('span', { class: 'chip' }, roleName(user))),
       h('p', { class: 'hint' }, user.email),
       name,
       h('label', { class: 'field' }, h('span', {}, 'Racket hand'), hand),
@@ -166,14 +156,27 @@ function profile(app: App, user: User, welcome = false, message = '') {
     ),
     !!user.invite && h('section', { class: 'card' },
       h('h2', {}, 'Invitation'),
-      h('p', {}, h('strong', {}, user.invite.head), user.invite.role === 'manager'
+      h('p', {}, h('strong', {}, user.invite.head), user.invite.email ? ` (${user.invite.email})` : '', user.invite.role === 'player'
+        ? ' wants to be your coach. If you accept, they see your sessions, can record for you and leave notes. You can remove them at any time.'
+        : user.invite.role === 'manager'
         ? ' invites you to manage their academy. If you accept, you will see every player and session in it, and the head coach and managers will see your own sessions.'
         : ' invites you to coach in their academy. If you accept, the head coach and the academy\u2019s managers will see your players\u2019 sessions and your own.'),
       h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'primary', onclick: () => void apply({ invite: 'accept' }, 'You joined the academy.') }, 'Accept'),
+        h('button', { type: 'button', class: 'primary', onclick: () => void apply({ invite: 'accept' }, user.invite?.role === 'player' ? 'Accepted. They are your coach now.' : 'You joined the academy.') }, 'Accept'),
         h('button', { type: 'button', onclick: () => void apply({ invite: 'decline' }, 'Invitation declined.') }, 'Decline'))),
     h('section', { class: 'card' }, h('h2', {}, 'My coach'), coachBox),
     (user.isCoach || !!user.isManager) && h('section', { class: 'card' }, h('h2', {}, user.isManager ? 'My academy role' : 'My head coach'), headBox),
+    !!user.name && h('section', { class: 'card' },
+      h('h2', {}, 'Sessions'),
+      h('label', { class: 'toggle' },
+        h('input', { type: 'checkbox', checked: app.setup.voice, onchange: (e: Event) => { app.setup.voice = (e.target as HTMLInputElement).checked; saveSetup(app.setup); } }),
+        h('span', {}, 'Speak the main coaching cue after each rally')),
+      h('div', { class: 'field' },
+        h('span', {}, 'Body tracking'),
+        segmented([{ value: 'lite', label: 'Faster' }, { value: 'full', label: 'More accurate' }], app.setup.model, (v) => { app.setup.model = v; saveSetup(app.setup); }),
+        h('p', { class: 'hint' }, 'Faster reads the players more often and suits most phones. More accurate is for a recent, fast phone.')),
+      h('p', { class: 'hint' }, 'Practice or match, singles or doubles and who the session is for are remembered from your last session.'),
+      videoLine),
     !!user.isAdmin && driveCard(),
     (user.isCoach || !!user.isAdmin || !!user.isManager) && !!user.name && h('section', { class: 'card' },
       h('h2', {}, user.isAdmin ? 'Admin' : user.isManager ? 'Academy' : 'Coaching'),
@@ -183,6 +186,7 @@ function profile(app: App, user: User, welcome = false, message = '') {
       !!user.name && h('button', { type: 'button', class: 'primary', onclick: () => app.go('setup') }, 'Done'),
       h('button', { type: 'button', class: 'danger', onclick: async () => { await signOut(); app.go('setup'); } }, 'Sign out'),
     ),
+    !!user.name && h('p', { class: 'hint' }, `X1 Badminton ${VERSION} · `, h('button', { type: 'button', class: 'textlink', onclick: async () => { if (confirm('Sign out on every phone and browser where you are signed in?')) { await signOut(true); app.go('setup'); } } }, 'Sign out everywhere')),
   );
   // Pick up changes made on another device.
   void refreshUser().then((u) => { if (u && name.isConnected) { user = u; renderCoach(); } });

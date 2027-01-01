@@ -1,5 +1,5 @@
 import { setDriveOn } from './drive';
-import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User, AcademyMember } from '@xdab/shared';
+import type { CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User, AcademyMember, PlayerOverview } from '@xdab/shared';
 import { allPendingNotes, removePendingNote, savePendingNote } from './notesStore';
 import { loadSessions, markSynced } from './storage';
 
@@ -74,8 +74,8 @@ export async function updateProfile(patch: { name?: string; isCoach?: boolean; c
   if (r.ok) remember(getToken(), r.data);
   return r;
 }
-export async function signOut() {
-  await request('POST', 'auth/logout');
+export async function signOut(everywhere = false) {
+  await request('POST', everywhere ? 'auth/logout?all=1' : 'auth/logout');
   remember(null, null);
 }
 export interface Academy { head: { id: string; name: string } | null; canEdit: boolean; members: AcademyMember[] }
@@ -103,6 +103,11 @@ export async function checkSignIn(): Promise<boolean> {
 /** True when the app must show the sign-in or profile screen before anything else. */
 export const needsAccount = () => signInAvailable() && !cachedUser()?.name;
 export const listPlayers = () => request<PlayerListItem[]>('GET', 'players');
+export const invitePlayer = (email: string, name: string) => request<{ ok: true }>('POST', 'players', { email, name });
+export const removePlayer = (id: string) => request<{ ok: true }>('DELETE', `players/${id}`);
+export const playerOverview = (id: string) => request<PlayerOverview>('GET', `players/${id}/overview`);
+/** What this person is in the app, in one or two words. */
+export const roleName = (u: User | null) => (!u ? '' : u.isAdmin ? 'Admin' : u.isManager ? 'Manager' : u.isCoach ? (u.head ? 'Coach' : 'Head coach') : 'Player');
 
 // ---- sessions --------------------------------------------------------------
 export const listRemote = (player?: string) => request<SessionListItem[]>('GET', player ? `sessions?player=${player}` : 'sessions');

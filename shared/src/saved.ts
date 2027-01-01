@@ -95,7 +95,7 @@ export interface User {
   /** Sees everything the head coach sees, without being able to change the academy. */
   isManager?: boolean;
   /** A head coach has asked this person to join their academy; nothing is shared until they accept. */
-  invite?: { head: string; role: 'coach' | 'manager' } | null;
+  invite?: { head: string; email?: string; role: 'coach' | 'manager' | 'player' } | null;
 }
 
 /** Someone in a head coach's academy: a coach under them, or a manager. */
@@ -122,6 +122,22 @@ export interface PlayerListItem {
   hand?: 'R' | 'L' | 'auto';
   /** Whose player this is, when the list covers more than one coach. */
   coach?: { id: string; name: string } | null;
+  /** Invited by this coach and not yet accepted: nothing of theirs is visible. */
+  pending?: boolean;
+}
+
+/** One person's sessions added up, for the player and whoever coaches them. */
+export interface PlayerOverview {
+  sessions: number;
+  minutes: number;
+  strokes: number;
+  /** Our strokes by type over the sessions counted, most frequent first. */
+  types: { type: string; n: number }[];
+  /** Each technique and movement check: all sessions, and the latest five against the ones before. */
+  checks: { rule: string; label: string; fix: string; pass: number; total: number; recent: [number, number]; earlier: [number, number] }[];
+  footwork: { trips: number; recovered: number | null };
+  /** Sessions per week, oldest first, for the last eight weeks. */
+  weeks: number[];
 }
 
 export interface Note {

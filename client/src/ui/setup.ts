@@ -1,5 +1,5 @@
 import { toListItem, type SessionListItem } from '@xdab/shared';
-import { cachedUser, getRemote, listPlayers, listRemote } from '../api';
+import { cachedUser, getRemote, listPlayers, listRemote, roleName } from '../api';
 import { openCamera } from '../camera';
 import { loadNewerVersion } from '../version';
 import { driveBusy, driveProblem, driveWaiting, sendUnsent } from '../drive';
@@ -100,22 +100,31 @@ export function setupScreen(app: App) {
   if (user?.isCoach || user?.isAdmin) {
     void listPlayers().then((r) => {
       if (!r.ok || !r.data.length) return;
+      const mine = r.data.filter((p) => !p.pending);
+      if (!mine.length) return;
+      // Start from whoever the last session on this phone was recorded for.
+      const last = localStorage.getItem('xdab.for');
+      if (!app.forPlayer && last) { const p = mine.find((x) => x.id === last); if (p) { app.forPlayer = { id: p.id, name: p.name }; useProfileHand(p.hand); } }
       const select = h('select', {
         'aria-label': 'Who this session is for',
         onchange: () => {
-          const p = r.data.find((x) => x.id === select.value);
+          const p = mine.find((x) => x.id === select.value);
           app.forPlayer = p ? { id: p.id, name: p.name } : null;
+          localStorage.setItem('xdab.for', p ? p.id : '');
           useProfileHand(p ? p.hand : user.hand);
         },
       },
         h('option', { value: '' }, `Me (${user.name})`),
-        r.data.map((p) => h('option', { value: p.id, selected: app.forPlayer?.id === p.id }, p.name)),
+        mine.map((p) => h('option', { value: p.id, selected: app.forPlayer?.id === p.id }, p.name)),
       );
       forWho.replaceChildren(h('span', {}, 'This session is for'), select);
       forWho.hidden = false;
     });
   } else app.forPlayer = null;
 
+  const modeText = () => (s.footwork ? 'Footwork or band work with no shuttle: steps and recovery are timed, no strokes are counted.'
+    : s.mode === 'match' ? 'A match: rallies, strokes and the score are kept.' : 'Practice with a shuttle: strokes and movement are checked.');
+  const modeHint = h('p', { class: 'hint' }, modeText());
   const fileInput = h('input', {
     type: 'file', accept: 'video/*', hidden: true,
     onchange: (e: Event) => {
@@ -163,43 +172,36 @@ export function setupScreen(app: App) {
   app.root.replaceChildren(
     h('main', { class: 'page' },
       h('header', { class: 'brand row' },
-        h('div', { class: 'grow' }, h('h1', {}, 'X1 Badminton'), h('p', {}, 'Badminton stroke and movement coach')),
+        h('div', { class: 'grow' }, h('h1', {}, 'X1 Badminton'), h('p', {}, user?.name ? h('span', {}, user.name, ' ', h('span', { class: 'chip' }, roleName(user))) : 'Badminton stroke and movement coach')),
+        h('button', { type: 'button', onclick: () => app.go('account') }, user ? 'Settings' : 'Sign in'),
+      ),
+      (user?.isCoach || user?.isAdmin || user?.isManager || !!localItems.length) && h('nav', { class: 'tabs' },
         (user?.isCoach || user?.isAdmin || user?.isManager) && h('button', { type: 'button', onclick: () => app.go('coach') }, user.isAdmin ? 'All players' : user.isManager ? 'Academy' : 'My players'),
-        h('button', { type: 'button', onclick: () => app.go('account') }, user ? user.name || 'Profile' : 'Sign in'),
+        !!user && h('button', { type: 'button', onclick: () => app.go('coach', { id: user.id, name: 'My progress', sessions: 0, lastSession: null }) }, 'My progress'),
       ),
       h('section', { class: 'card' },
-        h('h2', {}, 'Session'),
-        segmented<'practice' | 'footwork' | 'match'>([{ value: 'practice', label: 'Practice' }, { value: 'footwork', label: 'Footwork (no shuttle)' }, { value: 'match', label: 'Match' }], s.footwork ? 'footwork' : s.mode,
-          (v) => { s.footwork = v === 'footwork'; s.mode = v === 'match' ? 'match' : 'practice'; }),
-        segmented<'singles' | 'doubles' | 'group'>([{ value: 'singles', label: 'Singles' }, { value: 'doubles', label: 'Doubles' }, { value: 'group', label: 'Group (coach view)' }], s.coachView ? 'group' : s.format,
-          (v) => { s.coachView = v === 'group'; s.format = v === 'singles' ? 'singles' : 'doubles'; groupHint.hidden = !s.coachView; renderPlayers(); }),
+        h('h2', {}, 'New session', h('span', { class: 'hint' }, ' starts as you left it last time')),
+        segmented<'practice' | 'footwork' | 'match'>([{ value: 'practice', label: 'Practice' }, { value: 'footwork', label: 'Footwork' }, { value: 'match', label: 'Match' }], s.footwork ? 'footwork' : s.mode,
+          (v) => { s.footwork = v === 'footwork'; s.mode = v === 'match' ? 'match' : 'practice'; modeHint.textContent = modeText(); saveSetup(s); }),
+        modeHint,
+        segmented<'singles' | 'doubles' | 'group'>([{ value: 'singles', label: 'Singles' }, { value: 'doubles', label: 'Doubles' }, { value: 'group', label: 'Group' }], s.coachView ? 'group' : s.format,
+          (v) => { s.coachView = v === 'group'; s.format = v === 'singles' ? 'singles' : 'doubles'; groupHint.hidden = !s.coachView; renderPlayers(); saveSetup(s); }),
         groupHint,
         forWho,
+        h('details', {}, h('summary', {}, 'Player names and racket hands'), players),
+        error,
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'primary', onclick: () => void start() }, 'Open camera'),
+          h('button', { type: 'button', onclick: () => fileInput.click() }, 'Analyse a video'),
+          fileInput,
+        ),
         driveLine, sendBtn,
-        players,
-      ),
-      h('section', { class: 'card' },
-        h('h2', {}, 'Options'),
-        h('label', { class: 'toggle' },
-          h('input', { type: 'checkbox', checked: s.voice, onchange: (e: Event) => (s.voice = (e.target as HTMLInputElement).checked) }),
-          h('span', {}, 'Speak the main coaching cue after each rally'),
-        ),
-        h('div', { class: 'field' },
-          h('span', {}, 'Tracking'),
-          segmented([{ value: 'lite', label: 'Faster' }, { value: 'full', label: 'More accurate' }], s.model, (v) => (s.model = v)),
-        ),
-      ),
-      h('section', { class: 'card tip' },
-        h('h2', {}, 'Camera placement'),
-        h('p', {}, 'Put the phone on a tripod or ledge behind your baseline, centred, at head height or higher. Hold it upright or on its side, whichever shows the whole court; the picture follows the phone, and "Turn picture" fixes it if rotation is locked. Your side should be closest to the camera.'),
-      ),
-      error,
-      h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'primary', onclick: () => void start() }, 'Open camera'),
-        h('button', { type: 'button', onclick: () => fileInput.click() }, 'Analyse a video'),
-        fileInput,
       ),
       history,
+      h('details', { class: 'card tip' },
+        h('summary', {}, 'Where to put the camera'),
+        h('p', {}, 'Put the phone on a tripod or ledge behind your baseline, centred, at head height or higher. Hold it upright or on its side, whichever shows the whole court; the picture follows the phone, and "Turn picture" fixes it if rotation is locked. Your side should be closest to the camera.'),
+      ),
     ),
   );
 }

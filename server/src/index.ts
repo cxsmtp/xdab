@@ -5,7 +5,7 @@ import { appendFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AcademyMember, CoachListItem, Note, PlayerListItem, SavedSession, SessionListItem, User } from '@xdab/shared';
+import type { AcademyMember, CoachListItem, Note, PlayerListItem, PlayerOverview, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { openDb } from './db.js';
 import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openStored, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
 import { mailConfigured, sendCode } from './mail.js';
@@ -100,7 +100,7 @@ function limit(key: string, max: number, windowMs: number) {
   if (hits.size > 5000) for (const [k, v] of hits) if (now > v.reset) hits.delete(k);
 }
 const clientIp = (req: IncomingMessage) =>
-  String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+  String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() || req.socket.remoteAddress || 'unknown';
 
 // ---- users -----------------------------------------------------------------
 
@@ -113,6 +113,8 @@ const cleanName = (v: unknown) => {
   return name;
 };
 /** Whether `user` may record sessions for, and read the sessions of, `playerId`. */
+/** Whether `user` may send the video of session row `s`: its owner, whoever recorded it for them, or an admin. */
+const mayUpload = (user: Row, s: Row) => s.user_id === user.id || isAdmin(user) || (() => { try { return (JSON.parse(s.data as string) as { recordedBy?: string }).recordedBy === user.id; } catch { return false; } })();
 const looksAfter = (user: Row, playerId: string) => {
   if (isAdmin(user)) return true;
   const p = get('SELECT id, coach_id, head_id FROM users WHERE id = ?', playerId);
@@ -135,6 +137,12 @@ function oversees(user: Row, person: Row): boolean {
   return !!person.coach_id && !!get('SELECT id FROM users WHERE id = ? AND head_id = ? AND is_coach = 1', person.coach_id as string, head);
 }
 
+const inviteRole = (u: Row): 'coach' | 'manager' | 'player' => (u.invite_role === 'manager' ? 'manager' : u.invite_role === 'player' ? 'player' : 'coach');
+/** Who invited this person, if that invitation can still be accepted: any coach for a player, a head coach for staff. */
+const inviter = (u: Row): Row | undefined => !u.invite_head || u.invite_head === u.id ? undefined
+  : u.invite_role === 'player' ? get('SELECT id, name, email FROM users WHERE id = ? AND is_coach = 1', u.invite_head as string)
+  : get('SELECT id, name, email FROM users WHERE id = ? AND is_coach = 1 AND head_id IS NULL', u.invite_head as string);
+
 const cleanHand = (v: unknown): 'R' | 'L' | 'auto' => (v === 'R' || v === 'L' ? v : 'auto');
 
 function toUser(u: Row): User {
@@ -147,15 +155,17 @@ function toUser(u: Row): User {
     isAdmin: isAdmin(u),
     isManager: u.is_manager === 1 && !!u.head_id,
     head: u.head_id ? ((h) => (h ? { id: h.id as string, name: h.name as string } : null))(get('SELECT id, name FROM users WHERE id = ? AND is_coach = 1', u.head_id as string)) : null,
-    invite: u.invite_head ? ((h) => (h ? { head: h.name as string, role: u.invite_role === 'manager' ? 'manager' as const : 'coach' as const } : null))(get('SELECT name FROM users WHERE id = ? AND is_coach = 1 AND head_id IS NULL', u.invite_head as string)) : null,
+    invite: u.invite_head ? ((h) => (h ? { head: h.name as string, email: h.email as string, role: inviteRole(u) } : null))(inviter(u)) : null,
     hand: cleanHand(u.hand),
     coach: coach ? { id: coach.id as string, name: coach.name as string } : null,
   };
 }
 
+/** A sign-in lasts this long; after that the phone asks for a new code. */
+const TOKEN_DAYS = 180;
 function auth(req: IncomingMessage): Row {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '');
-  const user = m && get('SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?', sha(m[1]));
+  const user = m && get('SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.created_at > ?', sha(m[1]), new Date(Date.now() - TOKEN_DAYS * 86400_000).toISOString());
   if (!user) fail(401, 'sign in required');
   return user as Row;
 }
@@ -227,6 +237,8 @@ route('POST', 'auth/verify', async (req) => {
   const email = String(body.email ?? '').trim().toLowerCase();
   const code = String(body.code ?? '').trim();
   limit(`verify:${clientIp(req)}`, 30, 10 * 60_000);
+  // Guesses against one address are capped for the day, however many codes are asked for.
+  limit(`verify-mail:${email}`, 20, 24 * 60 * 60_000);
   const otp = get('SELECT * FROM otps WHERE email = ?', email);
   if (!otp || Date.now() > (otp.expires_at as number) || (otp.attempts as number) >= 5) fail(400, 'that code has expired, ask for a new one');
   const given = Buffer.from(sha(`${email}:${code}`)), want = Buffer.from(otp!.code_hash as string);
@@ -247,9 +259,10 @@ route('POST', 'auth/verify', async (req) => {
   return { token, user: toUser(user), isNew };
 });
 
-route('POST', 'auth/logout', (req) => {
-  auth(req);
-  run('DELETE FROM tokens WHERE token_hash = ?', sha((req.headers.authorization ?? '').slice(7)));
+route('POST', 'auth/logout', (req, _res, _p, url) => {
+  const user = auth(req);
+  if (url.searchParams.get('all') === '1') run('DELETE FROM tokens WHERE user_id = ?', user.id as string);
+  else run('DELETE FROM tokens WHERE token_hash = ?', sha((req.headers.authorization ?? '').slice(7)));
   return { ok: true };
 });
 
@@ -268,25 +281,28 @@ route('PATCH', 'me', async (req) => {
     if (!body.isCoach) {
       run('UPDATE users SET coach_id = NULL WHERE coach_id = ?', user.id as string);
       run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE head_id = ?', user.id as string);
-      run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE invite_head = ?', user.id as string);
+      run('UPDATE users SET invite_head = NULL, invite_role = NULL, invite_name = NULL WHERE invite_head = ?', user.id as string);
       if (user.is_manager !== 1) run('UPDATE users SET head_id = NULL WHERE id = ?', user.id as string);
     }
   }
   // Answering a head coach's invitation. Accepting is what opens this person's sessions (and, for a coach, their players) to the academy.
   if ('invite' in body) {
     const me = get('SELECT * FROM users WHERE id = ?', user.id as string)!;
-    const head = me.invite_head ? get('SELECT id FROM users WHERE id = ? AND is_coach = 1 AND head_id IS NULL', me.invite_head as string) : undefined;
-    if (body.invite === 'accept' && head && !me.head_id && !get('SELECT id FROM users WHERE head_id = ?', user.id as string)) {
+    const head = inviter(me);
+    if (body.invite === 'accept' && head && me.invite_role === 'player') run('UPDATE users SET coach_id = ? WHERE id = ?', head.id as string, user.id as string);
+    else if (body.invite === 'accept' && head && !me.head_id && !get('SELECT id FROM users WHERE head_id = ?', user.id as string)) {
       if (me.invite_role === 'manager') run('UPDATE users SET head_id = ?, is_manager = 1 WHERE id = ?', head.id as string, user.id as string);
       else run('UPDATE users SET head_id = ?, is_manager = 0, is_coach = 1 WHERE id = ?', head.id as string, user.id as string);
     } else if (body.invite === 'accept') fail(409, 'this invitation can no longer be accepted');
-    run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE id = ?', user.id as string);
+    run('UPDATE users SET invite_head = NULL, invite_role = NULL, invite_name = NULL WHERE id = ?', user.id as string);
   }
   // A coach joins an academy by choosing its head coach; that lets the head coach and managers see this coach's players.
   if ('headId' in body) {
     const headId = body.headId === null ? null : String(body.headId);
     const me = get('SELECT * FROM users WHERE id = ?', user.id as string)!;
     if (headId !== null) {
+      // Joining is by the head coach's invitation only; this route is for leaving.
+      fail(403, 'ask the head coach to invite you');
       if (me.is_coach !== 1) fail(400, 'only a coach can join an academy as a coach');
       if (headId === user.id) fail(400, 'you cannot be your own head coach');
       const head = get('SELECT id, head_id, is_manager FROM users WHERE id = ? AND is_coach = 1', headId);
@@ -294,6 +310,8 @@ route('PATCH', 'me', async (req) => {
       if (head!.head_id) fail(400, 'that coach belongs to another academy');
       if (get('SELECT id FROM users WHERE head_id = ? AND is_manager = 0', user.id as string)) fail(400, 'coaches work under you, so you are a head coach yourself');
     }
+    // Players the head coach handed to this coach go back to the head coach.
+    if (me.head_id) run('UPDATE users SET coach_id = ?, assigned_by = NULL WHERE coach_id = ? AND assigned_by = ?', me.head_id as string, user.id as string, me.head_id as string);
     run('UPDATE users SET head_id = ?, is_manager = 0 WHERE id = ?', headId, user.id as string);
   }
   if ('coachId' in body) {
@@ -302,7 +320,7 @@ route('PATCH', 'me', async (req) => {
       if (coachId === user.id) fail(400, 'you cannot be your own coach');
       if (!get('SELECT id FROM users WHERE id = ? AND is_coach = 1', coachId)) fail(404, 'coach not found');
     }
-    run('UPDATE users SET coach_id = ? WHERE id = ?', coachId, user.id as string);
+    run('UPDATE users SET coach_id = ?, assigned_by = NULL WHERE id = ?', coachId, user.id as string);
   }
   return toUser(get('SELECT * FROM users WHERE id = ?', user.id as string)!);
 });
@@ -331,7 +349,77 @@ route('GET', 'players', (req): PlayerListItem[] => {
     id: p.id as string, name: (p.name as string) || (p.email as string).split('@')[0],
     sessions: p.sessions as number, lastSession: (p.last as string | null) ?? null, hand: cleanHand(p.hand),
     coach: p.coach_id ? { id: p.coach_id as string, name: (p.coach_name as string) || 'coach' } : null,
-  }));
+  })).concat(user.is_coach === 1 ? all("SELECT id, name, invite_name FROM users WHERE invite_head = ? AND invite_role = 'player' ORDER BY name", user.id as string).map((p) => ({
+    id: p.id as string, name: (p.invite_name as string) || (p.name as string) || 'invited', sessions: 0, lastSession: null, hand: 'auto' as const, coach: null, pending: true,
+  })) : []);
+});
+
+/**
+ * A coach adds a student by email. Someone who already has a profile must accept before anything of theirs
+ * is shown. A new email gets a profile linked to this coach at once, so the coach can record for them
+ * straight away; that person sees the coach in their profile when they first sign in and can remove them.
+ */
+route('POST', 'players', async (req) => {
+  const user = auth(req);
+  if (user.is_coach !== 1) fail(403, 'only a coach can add players');
+  limit(`invite:${user.id}`, 30, 60 * 60_000);
+  const body = await readJson(req);
+  const email = String(body.email ?? '').trim().toLowerCase();
+  if (!EMAIL.test(email) || email.length > 200) fail(400, 'enter a valid email address');
+  const name = cleanName(body.name);
+  if (email === user.email) fail(400, 'that is you');
+  const existing = get('SELECT * FROM users WHERE email = ?', email);
+  if (!existing) run('INSERT INTO users (id, email, name, is_coach, hand, created_at, coach_id) VALUES (?, ?, ?, 0, ?, ?, ?)', randomUUID(), email, name, cleanHand(body.hand), new Date().toISOString(), user.id as string);
+  else if (existing.coach_id !== user.id && (!existing.invite_head || existing.invite_head === user.id)) run("UPDATE users SET invite_head = ?, invite_role = 'player', invite_name = ? WHERE id = ?", user.id as string, name, existing.id as string);
+  return { ok: true };
+});
+
+/** A coach lets a player go, or takes back an invitation. The player's sessions stay the player's. */
+route('DELETE', 'players/:id', (req, _res, [id]) => {
+  const user = auth(req);
+  if (get('SELECT id FROM users WHERE id = ? AND coach_id = ?', id, user.id as string)) run('UPDATE users SET coach_id = NULL WHERE id = ?', id);
+  else if (get("SELECT id FROM users WHERE id = ? AND invite_head = ? AND invite_role = 'player'", id, user.id as string)) run('UPDATE users SET invite_head = NULL, invite_role = NULL, invite_name = NULL WHERE id = ?', id);
+  else fail(404, 'not one of your players');
+  return { ok: true };
+});
+
+/** One person's sessions added up: for themselves, or for whoever looks after them. */
+route('GET', 'players/:id/overview', (req, _res, [id]): PlayerOverview => {
+  const user = auth(req);
+  const who = id === 'me' ? (user.id as string) : id;
+  if (who !== user.id && (!UUID.test(who) || !looksAfter(user, who))) fail(404, 'player not found');
+  const rows = all('SELECT date, duration, strokes, data FROM sessions WHERE user_id = ? ORDER BY date DESC LIMIT 40', who);
+  const types = new Map<string, number>();
+  const checks = new Map<string, PlayerOverview['checks'][number]>();
+  let minutes = 0, strokes = 0, trips = 0, back = 0;
+  const weeks = Array<number>(8).fill(0);
+  rows.forEach((r, i) => {
+    minutes += (r.duration as number) / 60;
+    const w = Math.floor((Date.now() - Date.parse(r.date as string)) / (7 * 86400_000));
+    if (w >= 0 && w < 8) weeks[7 - w]++;
+    let sm: SavedSession['summary'] | undefined;
+    try { sm = (JSON.parse(r.data as string) as SavedSession).summary; } catch { return; }
+    if (!sm) return;
+    strokes += sm.strokeTotal?.us ?? 0;
+    for (const [t, n] of Object.entries(sm.strokes?.us ?? {})) types.set(t, (types.get(t) ?? 0) + (n ?? 0));
+    for (const list of Object.values(sm.technique ?? {})) for (const row of list) {
+      // The fixed recover-to-base check was withdrawn as unreliable; old sessions still carry it.
+      if (row.rule === 'recovery') continue;
+      const c = checks.get(row.rule) ?? { rule: row.rule, label: row.label, fix: row.fix, pass: 0, total: 0, recent: [0, 0] as [number, number], earlier: [0, 0] as [number, number] };
+      c.pass += row.pass; c.total += row.total;
+      const part = i < 5 ? c.recent : c.earlier;
+      part[0] += row.pass; part[1] += row.total;
+      checks.set(row.rule, c);
+    }
+    for (const f of Object.values(sm.footwork ?? {})) { trips += f.reaches; back += f.reaches * f.recovered; }
+  });
+  return {
+    sessions: rows.length, minutes: Math.round(minutes), strokes,
+    types: [...types].map(([type, n]) => ({ type, n })).sort((a, b) => b.n - a.n),
+    checks: [...checks.values()].filter((c) => c.total >= 3).sort((a, b) => a.pass / a.total - b.pass / b.total),
+    footwork: { trips, recovered: trips ? back / trips : null },
+    weeks,
+  };
 });
 
 /** The caller's academy: the coaches under the head coach and the managers. A coach on their own gets an empty list. */
@@ -345,8 +433,8 @@ route('GET', 'academy', (req): { head: { id: string; name: string } | null; canE
        FROM users u WHERE u.head_id = ? ORDER BY u.is_manager DESC, u.name`, headId,
   ).map((m): AcademyMember => ({ id: m.id as string, name: (m.name as string) || (m.email as string).split('@')[0], role: m.is_manager === 1 ? 'manager' : 'coach', players: m.players as number }));
   // People invited and not yet in: only the head coach sees these, by the name the head coach gave or the start of the email typed.
-  if (headId === user.id) for (const m of all('SELECT id, name, email, invite_role FROM users WHERE invite_head = ? ORDER BY name', headId))
-    members.push({ id: m.id as string, name: (m.name as string) || (m.email as string).split('@')[0], role: m.invite_role === 'manager' ? 'manager' : 'coach', players: 0, pending: true });
+  if (headId === user.id) for (const m of all("SELECT id, name, invite_name, invite_role FROM users WHERE invite_head = ? AND invite_role IS NOT 'player' ORDER BY name", headId))
+    members.push({ id: m.id as string, name: (m.invite_name as string) || (m.name as string) || 'invited', role: m.invite_role === 'manager' ? 'manager' : 'coach', players: 0, pending: true });
   return { head: { id: head.id as string, name: head.name as string }, canEdit: headId === user.id && !user.head_id, members };
 });
 
@@ -378,16 +466,20 @@ route('POST', 'academy/members', async (req) => {
   } else if (existing.head_id === user.id) {
     // Already in this academy: the head coach may change their role between coach and manager.
     run('UPDATE users SET is_manager = ?, is_coach = CASE WHEN ? = 1 THEN is_coach ELSE 1 END WHERE id = ?', role === 'manager' ? 1 : 0, role === 'manager' ? 1 : 0, existing.id as string);
-  } else if (!existing.head_id) {
-    run('UPDATE users SET invite_head = ?, invite_role = ? WHERE id = ?', user.id as string, role, existing.id as string);
+  } else if (!existing.head_id && (!existing.invite_head || existing.invite_head === user.id)) {
+    // Someone else's invitation that is still waiting is never replaced.
+    run('UPDATE users SET invite_head = ?, invite_role = ?, invite_name = ? WHERE id = ?', user.id as string, role, name, existing.id as string);
   }
   return { ok: true };
 });
 
 route('DELETE', 'academy/members/:id', (req, _res, [id]) => {
   const user = headCoach(req);
-  if (get('SELECT id FROM users WHERE id = ? AND head_id = ?', id, user.id as string)) run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE id = ?', id);
-  else if (get('SELECT id FROM users WHERE id = ? AND invite_head = ?', id, user.id as string)) run('UPDATE users SET invite_head = NULL, invite_role = NULL WHERE id = ?', id);
+  if (get('SELECT id FROM users WHERE id = ? AND head_id = ?', id, user.id as string)) {
+    run('UPDATE users SET coach_id = ?, assigned_by = NULL WHERE coach_id = ? AND assigned_by = ?', user.id as string, id, user.id as string);
+    run('UPDATE users SET head_id = NULL, is_manager = 0 WHERE id = ?', id);
+  }
+  else if (get("SELECT id FROM users WHERE id = ? AND invite_head = ? AND invite_role IS NOT 'player'", id, user.id as string)) run('UPDATE users SET invite_head = NULL, invite_role = NULL, invite_name = NULL WHERE id = ?', id);
   else fail(404, 'not in your academy');
   return { ok: true };
 });
@@ -401,7 +493,7 @@ route('PATCH', 'academy/players/:id', async (req, _res, [id]) => {
   if (!player || !player.coach_id || !oversees(user, player)) fail(404, 'player not found');
   if (coachId !== user.id && !get('SELECT id FROM users WHERE id = ? AND head_id = ? AND is_coach = 1', coachId, user.id as string)) fail(404, 'coach not in your academy');
   if (coachId === id) fail(400, 'a coach cannot coach themselves');
-  run('UPDATE users SET coach_id = ? WHERE id = ?', coachId, id);
+  run('UPDATE users SET coach_id = ?, assigned_by = ? WHERE id = ?', coachId, coachId === user.id ? null : (user.id as string), id);
   return { ok: true };
 });
 
@@ -458,6 +550,7 @@ route('PUT', 'sessions/:id', async (req, _res, [id]) => {
   const user = auth(req);
   if (!UUID.test(id)) fail(400, 'invalid session id');
   const body = await readJson(req);
+  limit(`save:${user.id}`, 240, 60 * 60_000);
   if (body.id !== id) fail(400, 'id in the body must match the URL');
   if (typeof body.date !== 'string' || Number.isNaN(Date.parse(body.date))) fail(400, 'date must be an ISO date string');
   const { setup, summary } = body;
@@ -521,7 +614,7 @@ route('GET', 'sessions/:id/video/have', async (req, _res, [id]) => {
 route('PUT', 'sessions/:id/video', async (req, _res, [id], url) => {
   const user = auth(req);
   const s = readableSession(user, id);
-  if (s.user_id !== user.id && !looksAfter(user, s.user_id as string)) fail(403, 'only the phone that recorded the session can add its video');
+  if (!mayUpload(user, s)) fail(403, 'only the phone that recorded the session can add its video');
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (VIDEO_STORE <= 0) fail(403, 'this server does not keep videos');
   if (!VIDEO_TYPES[type]) fail(415, 'unsupported video type');
@@ -547,7 +640,7 @@ route('GET', 'sessions/:id/video', async (req, res, [id]) => {
   const v = await storedVideo(id);
   if (!v) fail(404, 'no video stored for this session');
   res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
-  createReadStream(v!.file).pipe(res);
+  createReadStream(v!.file).on('error', () => res.destroy()).pipe(res);
   return res;
 });
 
@@ -582,7 +675,8 @@ route('DELETE', 'admin/drive', async (req) => { admin(req); await disconnectDriv
 route('POST', 'sessions/:id/drive-upload', async (req, _res, [id]) => {
   const user = auth(req);
   const s = readableSession(user, id);
-  if (s.user_id !== user.id && !looksAfter(user, s.user_id as string)) fail(403, 'only the phone that recorded the session can send its video');
+  if (!mayUpload(user, s)) fail(403, 'only the phone that recorded the session can send its video');
+  limit(`drive:${user.id}`, 120, 60 * 60_000);
   const body = await readJson(req);
   const size = Number(body.size);
   if (!Number.isInteger(size) || size <= 0 || size > MAX_VIDEO) fail(400, 'bad size');
@@ -595,8 +689,9 @@ route('POST', 'sessions/:id/drive-upload', async (req, _res, [id]) => {
 
 // The phone says how sending a video went (asked, sent, failed and why, video no longer on the phone).
 route('POST', 'sessions/:id/drive-report', async (req, _res, [id]) => {
-  auth(req);
-  if (!UUID.test(id)) fail(404, 'not found');
+  const user = auth(req);
+  readableSession(user, id);
+  limit(`drivelog:${user.id}`, 300, 60 * 60_000);
   const body = await readJson(req);
   const clean = (v: unknown, n: number) => String(v ?? '').replace(/[^\x20-\x7e]/g, ' ').slice(0, n);
   run('INSERT INTO drive_log (session_id, at, what, msg) VALUES (?, ?, ?, ?)', id, new Date().toISOString(), clean(body.what, 20), clean(body.msg, 300));
@@ -634,7 +729,7 @@ route('GET', 'feed/:id/video', async (req, res, [id]) => {
   const v = UUID.test(id) ? await storedVideo(id) : null;
   if (!v) fail(404, 'not found');
   res.writeHead(200, { 'content-type': v!.type, 'content-length': v!.size, 'cache-control': 'private, no-store' });
-  createReadStream(v!.file).pipe(res);
+  createReadStream(v!.file).on('error', () => res.destroy()).pipe(res);
   return res;
 });
 // The session's zip (video, data, shuttle picture) straight from Google Drive; nothing touches this server's disk.
@@ -644,7 +739,7 @@ route('GET', 'feed/:id/zip', async (req, res, [id]) => {
   const z = await openStored(id).catch((e) => fail(e instanceof DriveError ? e.status : 502, e instanceof DriveError ? e.message : 'Google Drive failed'));
   if (!z) fail(404, 'not found');
   res.writeHead(200, { 'content-type': 'application/zip', ...(z!.size ? { 'content-length': z!.size } : {}), 'cache-control': 'private, no-store' });
-  Readable.fromWeb(z!.body as import('node:stream/web').ReadableStream<Uint8Array>).pipe(res);
+  Readable.fromWeb(z!.body as import('node:stream/web').ReadableStream<Uint8Array>).on('error', () => res.destroy()).pipe(res);
   return res;
 });
 // Once a video has been studied it is removed, so the store stays small.
@@ -726,7 +821,7 @@ route('GET', 'notes/:noteId/audio', async (req, res, [noteId]) => {
     'content-type': n.mime as string, 'content-length': info!.size,
     'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff',
   });
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
   return res;
 });
 
@@ -773,13 +868,24 @@ async function serveStatic(res: ServerResponse, path: string, method: string) {
     'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
   if (method === 'HEAD') return void res.end();
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
+/** Sent with every answer: the app loads only its own code, cannot be framed, and is always fetched over HTTPS. */
+const SECURITY_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'strict-transport-security': 'max-age=31536000',
+  'permissions-policy': 'camera=(self), microphone=(self), geolocation=()',
+  'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data: https://storage.googleapis.com https://www.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+};
 const server = createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
+  let url: URL;
   let path: string;
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   try {
+    url = new URL(req.url ?? '/', 'http://localhost');
     path = decodeURIComponent(url.pathname);
   } catch {
     return json(res, 400, { error: 'bad path' });
