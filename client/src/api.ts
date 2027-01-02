@@ -176,6 +176,10 @@ const VIDEO_DONE = 'xdab.video.done';
 /** Whether the server keeps session videos at all (off unless its owner has given it space). */
 export const serverKeepsVideo = () => localStorage.getItem('xdab.videostore') === 'on';
 export const videoStored = (id: string) => (localStorage.getItem(VIDEO_DONE) ?? '').split(',').includes(id);
+/** Whether this session's zip is in Google Drive, for anyone allowed to see the session. */
+export const driveCopy = (id: string) => request<{ have: boolean; size: number }>('GET', `sessions/${id}/drive`);
+/** A one-use address the browser can download that zip from. */
+export const driveTicket = (id: string) => request<{ ticket: string }>('POST', `sessions/${id}/zip-ticket`, {});
 export const remoteVideo = (id: string) => request<{ size: number; done: boolean }>('GET', `sessions/${id}/video/have`);
 
 /**

@@ -1,7 +1,7 @@
-import { driveOn, driveSent, sendToDrive, sessionZip } from '../drive';
+import { driveOn, driveProgress, driveSent, sendToDrive, sessionZip } from '../drive';
 import { loadMap, loadRecording } from '../videoRecorder';
 import { ALL_RULE_LABELS, FOOTWORK, COURT_L, COURT_W, NET_Y, HEAT_COLS, HEAT_ROWS, reactionDepth, pairSessions, type ReplyRow, STROKE_LABEL, STROKE_ORDER, type SavedSession, type StrokeType, type TechniqueRow } from '@xdab/shared';
-import { cachedUser, syncAll, overlapping, getRemote, deleteRemote, updateProfile, fetchVideo, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
+import { cachedUser, syncAll, overlapping, getRemote, deleteRemote, updateProfile, fetchVideo, driveCopy, driveTicket, serverKeepsVideo, getToken, remoteVideo, uploadVideo, videoStored } from '../api';
 import { loadSessions, removeSession, saveSession } from '../storage';
 import type { App } from './app';
 import { fmtTime, h } from './dom';
@@ -290,7 +290,9 @@ export function summaryScreen(app: App, input: SummaryInput) {
 
   const serverNote = h('p', { class: 'hint', role: 'status' });
   const retryBtn = h('button', { type: 'button', hidden: true }, 'Send video to X1 Badminton again');
+  let driveDownload: (() => Promise<void>) | null = null;
   const serverBtn = h('button', { type: 'button', hidden: true, onclick: async () => {
+    if (driveDownload) return void driveDownload();
     serverBtn.disabled = true;
     const blob = await fetchVideo(saved.id);
     serverBtn.disabled = false;
@@ -322,6 +324,23 @@ export function summaryScreen(app: App, input: SummaryInput) {
       if (triesLeft > 0) return void setTimeout(() => lookForVideo(triesLeft - 1), 1500);
       // Not on this phone: offer the copy kept on the server (to the player, their coach or the admin).
       if (!getToken()) return;
+      // In Google Drive (sent there by the phone that recorded it): the player, their coach or the admin can fetch it.
+      const inDrive = await driveCopy(saved.id);
+      if (inDrive.ok && inDrive.data.have) {
+        serverBtn.hidden = false;
+        serverBtn.textContent = `Download video + data (zip${inDrive.data.size ? `, ${Math.round(inDrive.data.size / 1e6)} MB` : ''})`;
+        driveDownload = async () => {
+          serverBtn.disabled = true;
+          const t = await driveTicket(saved.id);
+          serverBtn.disabled = false;
+          if (!t.ok) return void (error.textContent = t.error);
+          // The browser downloads it itself, so a long video does not have to fit in the app's memory.
+          h('a', { href: `/api/zip/${t.data.ticket}`, download: '' }).click();
+          serverNote.textContent = 'Downloading: look in the phone\'s downloads.';
+        };
+        return;
+      }
+      if (inDrive.ok && !inDrive.data.have && driveOn()) serverNote.textContent = 'The video is not in Google Drive yet: open X1 Badminton on the phone that recorded it and keep it open until it says saved.';
       const have = await remoteVideo(saved.id);
       if (!have.ok || !have.data.done) return;
       serverBtn.hidden = false;
@@ -371,8 +390,13 @@ export function summaryScreen(app: App, input: SummaryInput) {
         return;
       }
       driveNote.textContent = 'Sending to Google Drive…';
+      // Shows how far it has got, so it is clear when the phone can be put away.
+      const tick = window.setInterval(() => {
+        const p = driveProgress();
+        if (p !== null && driveNote.isConnected) driveNote.textContent = `Sending to Google Drive: ${Math.round(p * 100)}%. Keep the app open until it says saved.`;
+      }, 1000);
       try {
-        await sendToDrive(saved.id, build);
+        await sendToDrive(saved.id, build).finally(() => window.clearInterval(tick));
         driveNote.textContent = 'Saved to Google Drive (folder "XDab").';
       } catch (e) {
         driveNote.textContent = `Not sent to Google Drive yet: ${(e as Error).message}.`;

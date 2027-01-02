@@ -7,7 +7,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AcademyMember, CoachListItem, Note, PlayerListItem, PlayerOverview, SavedSession, SessionListItem, User } from '@xdab/shared';
 import { openDb } from './db.js';
-import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, openStored, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
+import { disconnectDrive, driveConnected, DriveError, driveStatus, loadDrive, findStored, openStored, openUpload, pollConnect, startConnect, testDrive, useRestoreDetails } from './drive.js';
 import { mailConfigured, sendCode } from './mail.js';
 
 /**
@@ -739,6 +739,38 @@ route('GET', 'feed/:id/zip', async (req, res, [id]) => {
   const z = await openStored(id).catch((e) => fail(e instanceof DriveError ? e.status : 502, e instanceof DriveError ? e.message : 'Google Drive failed'));
   if (!z) fail(404, 'not found');
   res.writeHead(200, { 'content-type': 'application/zip', ...(z!.size ? { 'content-length': z!.size } : {}), 'cache-control': 'private, no-store' });
+  Readable.fromWeb(z!.body as import('node:stream/web').ReadableStream<Uint8Array>).on('error', () => res.destroy()).pipe(res);
+  return res;
+});
+// The same zip for the people allowed to see the session (the player, their coach, the academy, the admin),
+// so a video recorded on one phone can be fetched on another. It passes through; nothing is kept here.
+route('GET', 'sessions/:id/drive', async (req, _res, [id]) => {
+  readableSession(auth(req), id);
+  if (!driveConnected()) return { have: false, size: 0 };
+  const f = await drive(() => findStored(id));
+  return { have: !!f, size: Number(f?.size ?? 0) };
+});
+const zipTickets = new Map<string, { id: string; until: number }>();
+route('POST', 'sessions/:id/zip-ticket', (req, _res, [id]) => {
+  const user = auth(req);
+  readableSession(user, id);
+  if (!driveConnected()) fail(404, 'not found');
+  limit(`zip:${user.id}`, 40, 60 * 60_000);
+  const now = Date.now();
+  for (const [k, v] of zipTickets) if (v.until < now) zipTickets.delete(k);
+  const ticket = randomBytes(24).toString('hex');
+  zipTickets.set(ticket, { id, until: now + 2 * 60_000 });
+  return { ticket };
+});
+// The ticket is the permission: it is long, random, works once and for two minutes.
+route('GET', 'zip/:ticket', async (_req, res, [ticket]) => {
+  const t = zipTickets.get(ticket);
+  zipTickets.delete(ticket);
+  if (!t || t.until < Date.now()) fail(404, 'This download link has expired: go back and tap download again.');
+  const z = await openStored(t!.id).catch((e) => fail(e instanceof DriveError ? e.status : 502, e instanceof DriveError ? e.message : 'Google Drive failed'));
+  if (!z) fail(404, 'not found');
+  const name = z!.name.replace(/[^\w .-]/g, '_');
+  res.writeHead(200, { 'content-type': 'application/zip', ...(z!.size ? { 'content-length': z!.size } : {}), 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'private, no-store' });
   Readable.fromWeb(z!.body as import('node:stream/web').ReadableStream<Uint8Array>).on('error', () => res.destroy()).pipe(res);
   return res;
 });

@@ -2,7 +2,7 @@ import { toListItem, type SessionListItem } from '@xdab/shared';
 import { cachedUser, getRemote, listPlayers, listRemote, roleName } from '../api';
 import { openCamera } from '../camera';
 import { loadNewerVersion } from '../version';
-import { driveBusy, driveProblem, driveWaiting, sendUnsent } from '../drive';
+import { driveBusy, driveProblem, driveProgress, driveWaiting, sendUnsent } from '../drive';
 import { loadSessions, saveSetup } from '../storage';
 import type { Handedness } from '@xdab/shared';
 import type { App } from './app';
@@ -12,14 +12,16 @@ export function setupScreen(app: App) {
   void loadNewerVersion(driveBusy).then(() => sendUnsent());
   // Videos still on this phone: say so, and why, instead of leaving it to be discovered later.
   const driveLine = h('p', { class: 'hint', hidden: true });
-  const sendBtn = h('button', { type: 'button', class: 'mini', hidden: true, onclick: () => { void sendUnsent().then(showDrive); window.setTimeout(showDrive, 500); } }, 'Send now');
+  const sendBtn = h('button', { type: 'button', class: 'mini', hidden: true, onclick: () => { void sendUnsent(); window.setTimeout(showDrive, 500); } }, 'Send now');
+  let driveTimer = 0;
   const showDrive = () => void driveWaiting().then((n) => {
+    window.clearTimeout(driveTimer);
     if (!driveLine.isConnected) return;
     const p = driveProblem();
     driveLine.hidden = sendBtn.hidden = n === 0;
-    driveLine.textContent = n === 0 ? '' : `${n} session video${n === 1 ? ' is' : 's are'} still on this phone, waiting to go to Google Drive${driveBusy() ? ' (sending now: keep the app open)' : ''}.${p && !driveBusy() ? ` Last try failed: ${p.msg}.` : ''}`;
+    driveLine.textContent = n === 0 ? '' : `${n} session video${n === 1 ? ' is' : 's are'} still on this phone, waiting to go to Google Drive${driveBusy() ? ` (sending now${driveProgress() !== null ? `, ${Math.round(driveProgress()! * 100)}%` : ''}: keep the app open)` : ''}.${p && !driveBusy() ? ` Last try failed: ${p.msg}.` : ''}`;
     sendBtn.hidden = n === 0 || driveBusy();
-    window.setTimeout(showDrive, 5000);
+    driveTimer = window.setTimeout(showDrive, driveBusy() ? 1500 : 5000);
   });
   window.setTimeout(showDrive, 800);
   const s = app.setup;
