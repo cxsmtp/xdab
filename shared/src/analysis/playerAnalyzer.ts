@@ -39,6 +39,8 @@ export interface RawStroke {
   jump: boolean;
   /** The player stood in position (still and upright) at some point in the few seconds before: how a rally starts. */
   set: boolean;
+  /** Found from the hand going up over the head and coming down, with no fast swing seen. */
+  raised?: boolean;
   window: SwingWindow;
 }
 
@@ -90,6 +92,8 @@ export class PlayerAnalyzer {
   private lastStrokeT = -10;
   private rallyLiveAtStart = false;
   private votes = { R: 0, L: 0 };
+  private raise: { max: number; t: number; hand: 'R' | 'L'; start: number } | null = null;
+  private raisePending: { t: number; hand: 'R' | 'L' } | null = null;
   /** The racket hand as the swings showed it: one arm did clearly more of the fast work. */
   get handSeen(): 'R' | 'L' | null {
     const { R, L } = this.votes;
@@ -162,6 +166,8 @@ export class PlayerAnalyzer {
     this.smooth = null;
     this.smoothCourt = null;
     this.phase = 'idle';
+    this.raise = null;
+    this.raisePending = null;
   }
 
   private step(s: Sample, rallyLive: boolean): RawStroke | null {
@@ -169,6 +175,35 @@ export class PlayerAnalyzer {
     const useR = this.handedness !== 'L';
     const useL = this.handedness !== 'R';
     const sp = Math.max(useR ? s.speedR : 0, useL ? s.speedL : 0);
+
+    // The hand going up over the head and coming down again is followed on its own: from behind the
+    // player a forward swing hardly moves in the picture, so speed alone misses many overheads.
+    const k = CFG.classify;
+    const known = this.handedness !== 'auto' ? this.handedness : this.handSeen;
+    const hR = useR ? seenHeight(s, L.rWrist) : -9, hL = useL ? seenHeight(s, L.lWrist) : -9;
+    const h = known ? (known === 'R' ? hR : hL) : Math.max(hR, hL);
+    const hh: 'R' | 'L' = known ?? (hR >= hL ? 'R' : 'L');
+    if (!this.raise) {
+      if (h > k.raiseOn) this.raise = { max: h, t: s.t, hand: hh, start: s.t };
+    } else {
+      if (h > this.raise.max) { this.raise.max = h; this.raise.t = s.t; this.raise.hand = hh; }
+      if (h < k.raiseOff || s.t - this.raise.start > k.raiseMax) {
+        if (s.t - this.raise.start <= k.raiseMax) this.raisePending = { t: this.raise.t, hand: this.raise.hand };
+        this.raise = null;
+      }
+    }
+    if (this.phase === 'idle' && this.raisePending) {
+      const r = this.raisePending;
+      // A swing counted at the same moment already covers it.
+      if (r.t - this.lastStrokeT <= c.refractory) this.raisePending = null;
+      else if (sp <= c.speedOn && s.t - r.t >= c.followThrough) {
+        this.raisePending = null;
+        this.lastStrokeT = r.t;
+        this.rallyLiveAtStart = rallyLive;
+        const fastest = Math.max(0, ...inRange(this.samples, r.t - 0.2, r.t + 0.3).map((x) => (r.hand === 'R' ? x.speedR : x.speedL)));
+        return { ...this.classify(r.hand, r.t, fastest), raised: true };
+      }
+    }
 
     if (this.phase === 'idle') {
       if (sp > c.speedOn && s.t - this.lastStrokeT > c.refractory) {
@@ -244,7 +279,12 @@ export class PlayerAnalyzer {
     // With a heard hit the moment of contact is known; otherwise it is taken as the fastest point of the swing.
     const near = contactT === peakT ? inRange(win, peakT - 0.1, peakT + 0.06) : inRange(win, contactT - CFG.audio.contactBefore, contactT + CFG.audio.contactAfter);
     const contact = near.reduce((b, x) => (Math.abs(x.t - contactT) < Math.abs(b.t - contactT) ? x : b), near[0] ?? win[win.length - 1]);
-    const hC = Math.max(...near.map((x) => heightAboveShoulders(x, wr)));
+    // The highest the racket hand was seen shortly before: the moment of an overhead, whatever the speed says.
+    const lookBack = inRange(this.samples, contactT - k.raiseLookBack, contactT + 0.06);
+    const reach = lookBack.reduce<Sample | null>((b, x) => (seenHeight(x, wr) > (b ? seenHeight(b, wr) : -9) ? x : b), null);
+    const raisedTo = reach ? seenHeight(reach, wr) : -9;
+    const handKnown = this.handedness !== 'auto' || this.handSeen === hand;
+    const hC = Math.max(...near.map((x) => heightAboveShoulders(x, wr)), raisedTo);
     const after = inRange(win, peakT, peakT + 0.3);
     const drop = hC - Math.min(...after.map((x) => heightAboveShoulders(x, wr)));
 
@@ -276,7 +316,9 @@ export class PlayerAnalyzer {
       hC,
     );
     const category: StrokeCategory =
-      hC > k.overheadHeight || (windUp > k.windUpHeight && zone !== 'front') ? 'overhead' : hC > k.underHeight ? 'side' : 'under';
+      hC > k.overheadHeight || (windUp > k.windUpHeight && zone !== 'front') || (handKnown && raisedTo > k.raisedHeight && zone !== 'front') ? 'overhead' : hC > k.underHeight ? 'side' : 'under';
+    // With no heard hit to time it, an overhead is timed at the top of the reach, not at the late speed peak.
+    const when = category === 'overhead' && contactT === peakT && reach && raisedTo > k.raisedHeight ? reach.t : contactT;
 
     const before = inRange(this.samples, peakT - 1.0, peakT - 0.2);
     const still = before.length >= 2 && dist(before[0].court, before[before.length - 1].court) < 0.5;
@@ -312,7 +354,7 @@ export class PlayerAnalyzer {
     }
 
     return {
-      t: contactT, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump, set,
+      t: when, type, category, side, hand, peakSpeed, contactHeight: hC, zone, court, jump, set,
       window: { samples: win, peakT, hand, torso },
     };
   }

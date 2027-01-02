@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CFG } from '../src/config';
 import { Session } from '../src/analysis/session';
 import { HitDetector, type Hit } from '../src/audio/hits';
 import { ShuttleTracker, type Flight } from '../src/vision/shuttle';
@@ -31,6 +32,10 @@ function listen(x: Float32Array, block = 2048): Hit[] {
   for (let i = 0; i < x.length; i += block) hits.push(...d.push(x.subarray(i, i + block), i / SR));
   return hits;
 }
+
+// Sound no longer decides strokes by default; these tests cover the logic for when it is switched on.
+beforeAll(() => { CFG.audio.decide = 1; });
+afterAll(() => { CFG.audio.decide = 0; });
 
 describe('hit sounds', () => {
   it('hears each click once, at the right time, and ranks them by loudness', () => {

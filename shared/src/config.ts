@@ -103,6 +103,12 @@ export const CFG = {
     slowSpeed: 3.5,
   },
   audio: {
+    /**
+     * 0: strokes are decided by what is seen alone. In a hall with several courts most of the hits heard
+     * belong to other courts (61 in a 32-second rally of about 20 strokes), and letting them confirm or
+     * veto swings lost real strokes. The hits are still recorded with the session.
+     */
+    decide: 0,
     /** The band (Hz) where a shuttle hit is loud and voices and footsteps are not. */
     bandLow: 2000,
     bandHigh: 9000,
@@ -157,6 +163,17 @@ export const CFG = {
   classify: {
     /** Wrist height above the shoulder line, in torso lengths. */
     overheadHeight: 0.5,
+    /**
+     * Seen from behind, the hand's speed peaks late in the follow-through, when the hand is already low,
+     * so the height is also looked for over this time (s) before that peak.
+     */
+    raiseLookBack: 0.7,
+    /** The racket hand (once it is known which) this far above the shoulders in that time means an overhead stroke. */
+    raisedHeight: 0.15,
+    /** A hand that goes up past raiseOn and comes back below raiseOff within raiseMax seconds is an overhead stroke even when no fast swing was seen. */
+    raiseOn: 0.4,
+    raiseOff: 0.1,
+    raiseMax: 1.2,
     /** Hand height in the wind-up (torso lengths above the shoulders) that means the arm was raised overhead. */
     windUpHeight: 0.85,
     underHeight: -0.35,

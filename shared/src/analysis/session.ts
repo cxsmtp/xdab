@@ -250,7 +250,7 @@ export class Session {
         const heardIt = this.heard.some((ht) => Math.abs(ht - raw.t) <= c.sameAsHit);
         const lastOne = this.strokes[this.strokes.length - 1];
         const theirTurn = !lastOne || lastOne.team !== this.teamOf(p.slot) || raw.t - lastOne.t > CFG.rally.gap;
-        if (!this.hearing || (!heardIt && theirTurn && raw.peakSpeed >= c.seenOnlyPeak)) this.accept(p.slot, raw, 'seen');
+        if (!this.hearing || (!heardIt && theirTurn && (raw.peakSpeed >= c.seenOnlyPeak || raw.raised))) this.accept(p.slot, raw, 'seen');
       }
     }
 
@@ -309,6 +309,8 @@ export class Session {
     this.heardTotal++;
     this.heard.push(hit.t);
     if (this.heard.length > 40) this.heard.shift();
+    // Heard hits are kept for the record; they no longer decide what counts as a stroke.
+    if (!CFG.audio.decide) return;
     // Only a clear click shows the mic can hear play; faint ones may be anything.
     if (hit.contrast >= CFG.audio.minContrast) this.lastHeardT = Math.max(this.lastHeardT ?? hit.t, hit.t);
     this.pending.push({ due: hit.t + CFG.stroke.followThrough + 0.16, run: () => this.resolveHit(hit) });
