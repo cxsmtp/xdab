@@ -1,0 +1,9 @@
+{
+  "name": "X1 Badminton: stroke and movement coach",
+  "short_name": "X1 Badminton",
+  "start_url": ".",
+  "display": "fullscreen",
+  "background_color": "#f3f6f4",
+  "theme_color": "#f3f6f4",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

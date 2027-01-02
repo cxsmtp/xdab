@@ -1,5 +1,6 @@
 node_modules
 dist
-public/mediapipe
-public/models
+client/public/mediapipe
+client/public/models
+server/data
 *.log
